@@ -19,6 +19,7 @@ jobs:
       - name: Install pinned Bun and locked dependencies
         run: |
           npm install --prefix "$RUNNER_TEMP/standboard-bun" --no-save --no-package-lock bun@1.4.5
+          echo "$RUNNER_TEMP/standboard-bun/node_modules/.bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" install --frozen-lockfile
       - name: Run app and websocket regressions
         run: '"$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" run test'
