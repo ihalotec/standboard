@@ -1,0 +1,5 @@
+# RFC #8 multi-browser conference simulation
+
+This is a fixture-only test, not an implemented Gemini Live or WebRTC conference. Three isolated Chromium contexts connect to one fake room on a short-lived loopback Node server. Text samples, participant fixture invitations, one mock moderator, consent and transcript entries exist only in memory. No browser microphone, real model, provider credential, external request, public service or stored transcript is used. Rejoining resets the synthetic participant's consent but leaves the in-memory shared transcript intact.
+
+The scenario covers unauthorized admission and host controls, independent consent, shared participant/turn state, speaker attribution, participant leave/rejoin, and moderator disconnect without ending the room. The checked-in CI workflow is scoped to the isolated test branch; it also runs the existing app test suite and build, which are separate from the fixture test. Real authentication, audio, group transport, Gemini timestamps, reconnect recovery, persistence, and integration into the Standboard UI remain unverified.
