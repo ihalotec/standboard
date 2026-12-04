@@ -750,7 +750,7 @@ export function createSeedWorkspace(): WorkspaceState {
         divisionId: 'engineering',
         recipientNames: ['Devon Brooks'],
         channel: 'in-app',
-        message: 'Daily standup nudge sent to 1 pending member before manager velocity rollup.',
+        message: 'Sample reminder log for one pending member. No message was sent.',
       },
     ],
     holidays: [

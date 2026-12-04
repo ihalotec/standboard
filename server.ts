@@ -527,7 +527,7 @@ async function startServer() {
     workspace.reminderLogs.unshift(log);
     workspace.reminderLogs = workspace.reminderLogs.slice(0, 30);
     saveWorkspace(workspace);
-    res.json({ log, workspace });
+    res.json({ deliveryStatus: 'logged_only', log, workspace });
   });
 
   // Save created Google Meet space metadata
