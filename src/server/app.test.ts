@@ -536,7 +536,7 @@ describe('WebSocket authentication & mock-Gemini disconnect lifecycle (/ws/live-
     test(`${route.name}: handles disconnect before ready, during streaming, and reconnect with zero zombie sessions`, async () => {
       let openCount = 0;
       let closeCount = 0;
-      const receivedInputs: Array<{ audio?: unknown; text?: string }> = [];
+      const receivedInputs: Array<Parameters<LiveSessionLike['sendRealtimeInput']>[0]> = [];
       let pendingResolve: ((session: LiveSessionLike) => void) | null = null;
       let holdConnectPromise = true;
 
@@ -605,13 +605,25 @@ describe('WebSocket authentication & mock-Gemini disconnect lifecycle (/ws/live-
         });
 
         expect(tracker.activeCount()).toBe(1);
-        streamReady.send(JSON.stringify({ audio: 'AQID' }));
         if (route.name === 'live-interview') {
+          streamReady.send(JSON.stringify({ audio: 'AQID' }));
           streamReady.send(JSON.stringify({ text: 'Hello StandBoard AI' }));
+          await waitForCondition(() => receivedInputs.length >= 2);
+        } else {
+          // No empty/duplicate EOF, and a new clip can reuse the same upstream session.
+          for (const payload of [
+            { audioStreamEnd: true }, { audio: 'AQIDBA==' },
+            { audioStreamEnd: true }, { audioStreamEnd: true }, { audio: 'BAUGBw==' },
+            { audioStreamEnd: true },
+          ]) streamReady.send(JSON.stringify(payload));
+          await waitForCondition(() => receivedInputs.length >= 4);
+          expect(receivedInputs).toEqual([
+            { audio: { data: 'AQIDBA==', mimeType: 'audio/pcm;rate=16000' } },
+            { audioStreamEnd: true },
+            { audio: { data: 'BAUGBw==', mimeType: 'audio/pcm;rate=16000' } },
+            { audioStreamEnd: true },
+          ]);
         }
-        await waitForCondition(
-          () => receivedInputs.length >= (route.name === 'live-interview' ? 2 : 1)
-        );
 
         streamReady.close();
         await waitForCondition(() => closeCount === 2);

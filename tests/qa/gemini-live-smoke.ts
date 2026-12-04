@@ -18,6 +18,7 @@ if (!utterance.length || utterance.length > 320_000 || utterance.length % 2 !== 
 const service = createGeminiService();
 const token = randomUUID();
 let mockInterrupted = false;
+let mockSuppressFinal = false;
 let mockCloseCount = 0;
 const app = createStandBoardApp({
   store: createMemoryWorkspaceStore(),
@@ -35,13 +36,24 @@ const app = createStandBoardApp({
       },
       close() { mockCloseCount++; },
     }),
-    connectLiveTranscribe: async ({ callbacks }) => ({
-      sendRealtimeInput() {
-        callbacks.onFinal('This is a');
-        callbacks.onFinal('stand up test.');
-      },
-      close() { mockCloseCount++; },
-    }),
+    connectLiveTranscribe: async ({ callbacks }) => {
+      let audioSeen = false;
+      return {
+        sendRealtimeInput({ audio, audioStreamEnd }) {
+          if (audio) {
+            audioSeen = true;
+            // A plausible interim result must not pass the QA smoke test.
+            callbacks.onInterim('This is a stand-up test.');
+          }
+          if (audioStreamEnd && audioSeen && !mockSuppressFinal) {
+            audioSeen = false;
+            callbacks.onFinal('This is a');
+            callbacks.onFinal('stand-up test.');
+          }
+        },
+        close() { mockCloseCount++; },
+      };
+    },
   },
 });
 app.listen({ port: 0, hostname: '127.0.0.1' });
@@ -58,11 +70,22 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
   sockets.add(ws);
   let ready = false, audio = false, turnDone = false;
   let finalWords = '';
+  let audioChunks = 0, inputEnded = false, interimEvents = 0, finalEvents = 0;
   const closeCountBefore = mockCloseCount;
   try {
     await new Promise<void>((pass, fail) => {
-      const alarm = setTimeout(() => fail(new Error(kind + ' exceeded the smoke-test deadline.')), live ? 38_000 : 4_000);
+      const alarm = setTimeout(() => {
+        const detail = kind === 'transcribe'
+          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents})`
+          : '';
+        fail(new Error(kind + ' exceeded the smoke-test deadline' + detail + '.'));
+      }, live ? 38_000 : 4_000);
       const done = () => { clearTimeout(alarm); pass(); };
+      const finishTranscription = () => {
+        const normalized = finalWords.replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase()
+          .replace(/\bstand\s+up\b/g, 'standup');
+        if (inputEnded && /\bthis is a standup test\b/.test(normalized)) done();
+      };
       const stop = (message: string) => { clearTimeout(alarm); fail(new Error(kind + ': ' + message)); };
       ws.addEventListener('error', () => stop('loopback WebSocket transport error.'));
       ws.addEventListener('close', () => stop('closed before required events.'));
@@ -87,21 +110,28 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
             ws.send(JSON.stringify({ text: 'Say one short greeting only in English.' }));
           } else {
             void (async () => {
-              const pcm = Buffer.concat([utterance, Buffer.alloc(live ? 48_000 : 0)]);
-              for (let offset = 0; offset < pcm.length; offset += 3200) {
+              for (let offset = 0; offset < utterance.length; offset += 3200) {
                 if (ws.readyState !== WebSocket.OPEN) return;
-                ws.send(JSON.stringify({ audio: pcm.subarray(offset, offset + 3200).toString('base64') }));
-                if (live) await sleep(100);
+                ws.send(JSON.stringify({ audio: utterance.subarray(offset, offset + 3200).toString('base64') }));
+                audioChunks++;
+                if (live && offset + 3200 < utterance.length) await sleep(100);
               }
+              if (ws.readyState !== WebSocket.OPEN) return;
+              ws.send(JSON.stringify({ audioStreamEnd: true }));
+              inputEnded = true;
+              finishTranscription();
             })().catch(() => stop('could not send QA audio.'));
           }
         } else if (ready && m.type === 'audio' && typeof m.audio === 'string' && Buffer.from(m.audio, 'base64').length) {
           audio = true;
         } else if (ready && m.type === 'turnComplete') {
           turnDone = true;
+        } else if (ready && kind === 'transcribe' && m.type === 'interim') {
+          interimEvents++;
         } else if (ready && kind === 'transcribe' && m.type === 'final' && typeof m.text === 'string') {
+          finalEvents++;
           finalWords = (finalWords + ' ' + m.text).slice(-600);
-          if (/\bthis\s+is\b/i.test(finalWords) && /\bstand[\s-]*up\s+test\b/i.test(finalWords)) done();
+          finishTranscription();
         }
         if (kind === 'interview' && audio && turnDone) done();
       });
@@ -123,6 +153,16 @@ try {
   await session('transcribe');
   await session('reconnect');
   if (!live) {
+    mockSuppressFinal = true;
+    let rejectedWithoutFinal = false;
+    try {
+      await session('transcribe');
+    } catch (error) {
+      if (!(error instanceof Error) || !/eof=true, interim=1, final=0/.test(error.message)) throw error;
+      rejectedWithoutFinal = true;
+    }
+    if (!rejectedWithoutFinal) throw new Error('Interim-only transcription incorrectly passed.');
+    console.log('PASS interim-only transcription rejected (mock provider)');
     mockInterrupted = true;
     let rejectedAsInterrupted = false;
     try {

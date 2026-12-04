@@ -162,6 +162,7 @@ interface WsSessionSlot {
   closed: boolean;
   ready: boolean;
   upstream: LiveSessionLike | null;
+  transcriptionAudioPending?: boolean;
   sendSafe: (payload: Record<string, unknown>) => void;
   closeUpstream: () => void;
 }
@@ -1863,6 +1864,7 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
       }),
       body: t.Object({
         audio: t.Optional(t.String()),
+        audioStreamEnd: t.Optional(t.Literal(true)),
       }),
       async beforeHandle({ request, query, set }) {
         const authResult = await verifyWsAuth({
@@ -1955,10 +1957,24 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
       message(ws, body) {
         const slot = wsSlots.get(ws.raw);
         if (!slot || slot.closed || !slot.upstream) return;
-        if (typeof body.audio === 'string' && body.audio.length > 0) {
-          slot.upstream.sendRealtimeInput({
-            audio: { data: body.audio, mimeType: 'audio/pcm;rate=16000' },
-          });
+        if (body.audioStreamEnd && body.audio !== undefined) {
+          slot.sendSafe({ type: 'error', error: 'Send end-of-audio separately from an audio chunk.' });
+          return;
+        }
+        try {
+          if (typeof body.audio === 'string' && body.audio.length > 0) {
+            slot.upstream.sendRealtimeInput({
+              audio: { data: body.audio, mimeType: 'audio/pcm;rate=16000' },
+            });
+            slot.transcriptionAudioPending = true;
+          } else if (body.audioStreamEnd && slot.transcriptionAudioPending) {
+            // Automatic VAD remains enabled. Flush an explicit finite input without
+            // closing the socket; a subsequent chunk can start another utterance.
+            slot.upstream.sendRealtimeInput({ audioStreamEnd: true });
+            slot.transcriptionAudioPending = false;
+          }
+        } catch {
+          slot.sendSafe({ type: 'error', error: 'Could not forward live transcription input.' });
         }
       },
       close(ws) {

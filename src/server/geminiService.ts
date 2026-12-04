@@ -22,6 +22,7 @@ export interface LiveSessionLike {
   sendRealtimeInput: (input: {
     audio?: { data: string; mimeType: string };
     text?: string;
+    audioStreamEnd?: true;
   }) => void;
   close: () => void;
 }
