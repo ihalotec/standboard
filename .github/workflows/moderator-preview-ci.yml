@@ -1,0 +1,52 @@
+name: Standboard moderator preview CI
+
+on:
+  push:
+    branches:
+      - ci/dot-standboard-moderator-e2e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standboard-moderator-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Unit, build, and Chromium smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - name: Moderator unit tests (no dependencies)
+        run: node --test src/features/moderator/moderatorRoom.test.mjs
+      - name: Install locked project dependencies
+        run: npx --yes bun@1.4.5 install --frozen-lockfile
+      - name: Existing unit tests and production build
+        run: |
+          npm test
+          npm run build
+      - name: Install pinned Chromium automation
+        run: |
+          npm install --prefix "$RUNNER_TEMP/standboard-browser" --no-save --no-package-lock --ignore-scripts @playwright/test@1.58.2
+          "$RUNNER_TEMP/standboard-browser/node_modules/.bin/playwright" install chromium --with-deps
+      - name: Run isolated browser smoke
+        run: |
+          set -eu
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort >"$RUNNER_TEMP/standboard-vite.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/labs/ai-moderator >/dev/null; then break; fi
+            if [ "$attempt" = 30 ]; then cat "$RUNNER_TEMP/standboard-vite.log"; exit 1; fi
+            sleep 1
+          done
+          PLAYWRIGHT_BASE="$RUNNER_TEMP/standboard-browser/package.json" node --test tests/moderator-preview.browser.test.mjs
