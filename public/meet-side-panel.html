@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>StandBoard · Meet</title>
+  <link rel="stylesheet" href="/meet-side-panel.css">
+  <script type="module" src="/meet-side-panel.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><p class="eyebrow">StandBoard · Uji privat</p><h1>Stand-up di Meet</h1></header>
+    <p id="meet-status" role="status">Memeriksa konteks Google Meet…</p>
+    <p class="notice">Ini demo dengan data fiktif. Timer dan catatan hanya terlihat di panel ini dan hilang saat dimuat ulang. Jangan masukkan data asli.</p>
+    <form id="session-form">
+      <label for="session">Sesi demo</label>
+      <select id="session" required><option value="">Pilih tim dan sesi</option></select>
+      <button type="submit">Gunakan sesi ini</button>
+    </form>
+    <section id="agenda" hidden aria-labelledby="session-title">
+      <h2 id="session-title"></h2>
+      <p>Giliran sekarang: <strong id="current"></strong></p>
+      <p>Berikutnya: <strong id="next"></strong></p>
+      <p><span id="timer" role="timer" aria-label="Waktu tersisa">1:30</span></p>
+      <div class="actions">
+        <button type="button" id="start">Mulai timer 90 detik</button>
+        <button type="button" id="advance">Giliran berikutnya</button>
+      </div>
+      <label for="notes">Catatan demo lokal</label>
+      <textarea id="notes" maxlength="2000" rows="4"></textarea>
+    </section>
+    <p><a href="/" target="_blank" rel="noopener noreferrer">Buka StandBoard di tab baru</a></p>
+  </main>
+</body>
+</html>

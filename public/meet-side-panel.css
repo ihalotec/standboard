@@ -1,0 +1,14 @@
+:root { font: 15px/1.5 system-ui,sans-serif; color-scheme: light dark; }
+body { margin: 0; }
+main { max-width: 32rem; margin: auto; padding: 1rem; overflow-wrap: anywhere; }
+h1, h2 { line-height: 1.2; margin: .3rem 0 .8rem; }
+.eyebrow { font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; margin: 0; }
+.notice { border: 1px solid currentColor; border-radius: .5rem; padding: .65rem; font-size: .9rem; }
+form, section { margin: 1rem 0; }
+label, select, textarea { display: block; }
+label { margin: .6rem 0 .2rem; font-weight: 600; }
+select, textarea, button { font: inherit; border: 1px solid currentColor; border-radius: .4rem; padding: .4rem; }
+select, textarea { box-sizing: border-box; inline-size: 100%; }
+button { cursor: pointer; margin-block: .45rem; }
+.actions { display: flex; gap: .35rem; flex-wrap: wrap; }
+#timer { font: 700 1.4rem ui-monospace,monospace; }
