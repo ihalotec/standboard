@@ -1,0 +1,28 @@
+name: Verify Gemini transcription EOF without provider
+on:
+  push:
+    branches: [ci/dot-gemini-transcribe-eof]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '30708360503a23ab1b031eb0ee716690fc2f4954'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Install pinned Bun and locked dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/standboard-bun" --no-save --no-package-lock bun@1.4.5
+          "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" install --frozen-lockfile
+      - name: Run app and websocket regressions
+        run: '"$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" run test'
+      - name: Run mock-only Gemini smoke
+        run: 'env -u GEMINI_API_KEY "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts'
+      - name: Build frontend
+        run: npm run build
