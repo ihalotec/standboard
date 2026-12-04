@@ -16,3 +16,19 @@ Scope: the Halotec repository and synthetic workspaces. No production data, outs
 ## Release procedure
 
 Test the actual PR head. Required: locked install, unit/API, build, browser smoke and a clean diff reviewed independently. Re-run tests and review on a new head after a fix. Check failure logs rather than weakening the assertion. Attach evidence and report any gap. No auto-merge on stale tests, conflicts, or unresolved merge-blocking findings. Keep integration with outside services a separate staging checklist with a disposable account and explicit authorization.
+
+## Opt-in live Gemini QA
+
+Run **Gemini Live QA** manually from the Actions tab on Halotec `main`. It requires
+environment `gemini-live-qa` with `GEMINI_API_KEY`. The workflow starts the same
+Bun/Elysia WebSocket handlers on loopback, with a synthetic auth token and temporary
+memory workspace. It checks an audio response, a known phrase from generated speech,
+and reconnect/cleanup. At most three short sessions; no retries, real participant data,
+transcript/audio artifacts, OAuth, or deployment. The normal CI runs the same harness
+against a mock provider and does not request the environment or secret.
+
+The RFC #8 multi-user conference is not covered by this workflow. Its next staging
+scenario is three opt-in clients in the same private media room, one moderator, speaker
+labels and consent, participant departure/rejoin, and moderator outage while human
+audio continues. This requires the actual media integration; a Gemini-only smoke
+result does not prove conference readiness.

@@ -1,0 +1,38 @@
+name: Gemini Live QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: standboard-gemini-live-qa
+  cancel-in-progress: false
+jobs:
+  live-smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: gemini-live-qa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Install locked dependencies
+        run: npx --yes bun@1.4.5 install --frozen-lockfile
+      - name: Create synthetic speech sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v espeak-ng >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends espeak-ng
+          fi
+          espeak-ng -v en-us -s 145 -w "$RUNNER_TEMP/gemini-qa.wav" "This is a standup test."
+          ffmpeg -nostdin -v error -i "$RUNNER_TEMP/gemini-qa.wav" -ac 1 -ar 16000 -f s16le "$RUNNER_TEMP/gemini-qa.pcm"
+      - name: Verify interview, transcription and reconnect against Gemini
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_QA_PCM: ${{ runner.temp }}/gemini-qa.pcm
+        run: npx --yes bun@1.4.5 tests/qa/gemini-live-smoke.ts --live
