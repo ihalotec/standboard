@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createSeedWorkspace, DEFAULT_TODAY } from '../data/seedWorkspace';
 import {
   addDays,
+  isValidCalendarDate,
   buildChatHistoryPayload,
   buildInterviewPromptConfig,
   buildLiveGeminiClientOptions,
@@ -155,6 +156,18 @@ test('extractErrorMessage reads Error, WebSocket ErrorEvent, and string errors c
   assert.equal(extractErrorMessage(null, 'fallback'), 'fallback');
 });
 
+
+test('task due dates require real calendar days', () => {
+  const task = { title: 'Test task', project: 'Test project', assigneeId: 'synthetic' };
+  for (const dueDate of ['2027-02-29', '2027-13-40', '2027-04-31', '2027-01-00', '1900-02-29', '0000-01-01', '2024-2-29']) {
+    assert.equal(isValidCalendarDate(dueDate), false, dueDate);
+    assert.equal(validateTaskInput({ ...task, dueDate }).valid, false, dueDate);
+  }
+  for (const dueDate of ['2028-02-29', '2000-02-29', '0001-01-01', '2027-04-30']) {
+    assert.equal(isValidCalendarDate(dueDate), true, dueDate);
+    assert.equal(validateTaskInput({ ...task, dueDate }).valid, true, dueDate);
+  }
+});
 test('AI voice interview language normalization and Indonesian/English prompt generation work cleanly', () => {
   assert.equal(normalizeInterviewLanguage('id'), 'id');
   assert.equal(normalizeInterviewLanguage('en'), 'en');

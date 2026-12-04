@@ -19,6 +19,7 @@ import {
   buildLiveGeminiClientOptions,
   extractErrorMessage,
   isValidMeetUrl,
+  isValidCalendarDate,
   normalizeInterviewLanguage,
   validateStandupInput,
   validateTaskInput,
@@ -281,7 +282,7 @@ async function startServer() {
     const assigneeId = cleanString(body.assigneeId, 80);
     const status = (cleanString(body.status, 20) || 'todo') as TaskStatus;
     const priority = (cleanString(body.priority, 20) || 'medium') as TaskPriority;
-    const dueDate = cleanString(body.dueDate, 20);
+    const dueDate = typeof body.dueDate === 'string' ? body.dueDate.trim() : '';
     const notes = cleanString(body.notes, 1000);
     const googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
     const googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
@@ -332,6 +333,12 @@ async function startServer() {
     }
 
     const body = req.body ?? {};
+    const nextDue =
+      typeof body.dueDate === 'string' ? body.dueDate.trim() : '';
+    if (body.dueDate !== undefined && !isValidCalendarDate(nextDue)) {
+      res.status(400).json({ error: 'Due date must be a valid YYYY-MM-DD date.' });
+      return;
+    }
     if (body.title !== undefined) {
       const nextTitle = cleanString(body.title, 180);
       if (!nextTitle) {
@@ -367,8 +374,7 @@ async function startServer() {
       task.priority = nextPriority;
     }
     if (body.dueDate !== undefined) {
-      const nextDue = cleanString(body.dueDate, 20);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) task.dueDate = nextDue;
+      task.dueDate = nextDue;
     }
     if (body.notes !== undefined) {
       task.notes = cleanString(body.notes, 1000);
