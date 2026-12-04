@@ -20,7 +20,11 @@ jobs:
         with:
           node-version: '24.22.3'
       - name: Install locked dependencies
-        run: npx --yes bun@1.4.5 install --frozen-lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/standboard-bun" --no-save --no-package-lock bun@1.4.5
+          "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" install --frozen-lockfile
       - name: Create synthetic speech sample
         shell: bash
         run: |
@@ -35,4 +39,4 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_QA_PCM: ${{ runner.temp }}/gemini-qa.pcm
-        run: npx --yes bun@1.4.5 tests/qa/gemini-live-smoke.ts --live
+        run: '"$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts --live'
