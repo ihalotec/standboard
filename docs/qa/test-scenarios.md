@@ -20,10 +20,10 @@ Test the actual PR head. Required: locked install, unit/API, build, browser smok
 ## Opt-in live Gemini QA
 
 Run **Gemini Live QA** manually from the Actions tab on Halotec `main`. It requires
-environment `gemini-live-qa` with `GEMINI_API_KEY`. The workflow starts the same
+environment `gemini-live-qa` with `GEMINI_API_KEY`. Before storing a key or running the workflow, a repository owner must set **Deployment branches and tags → Selected branches and tags → Branch: `main`** on that environment and verify the rule is saved. The workflow's job-level main check is not a substitute for the environment restriction. Never disable protections just to run the smoke check. The workflow starts the same
 Bun/Elysia WebSocket handlers on loopback, with a synthetic auth token and temporary
 memory workspace. It checks an audio response, a known phrase from generated speech,
-and reconnect/cleanup. At most three short sessions; no retries, real participant data,
+and reconnect plus local cleanup. It does not attest remote cancellation. The mock also rejects interrupted turns and checks exactly-once provider close. At most three short live sessions; no retries, real participant data,
 transcript/audio artifacts, OAuth, or deployment. The normal CI runs the same harness
 against a mock provider and does not request the environment or secret.
 

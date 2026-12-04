@@ -17,6 +17,8 @@ if (!utterance.length || utterance.length > 320_000 || utterance.length % 2 !== 
 }
 const service = createGeminiService();
 const token = randomUUID();
+let mockInterrupted = false;
+let mockCloseCount = 0;
 const app = createStandBoardApp({
   store: createMemoryWorkspaceStore(),
   verifyWsAuth: async ({ token: incoming }) =>
@@ -28,13 +30,17 @@ const app = createStandBoardApp({
     connectLiveInterview: async ({ callbacks }) => ({
       sendRealtimeInput() {
         callbacks.onAudio('AQIDBA==');
+        if (mockInterrupted) callbacks.onInterrupted();
         callbacks.onTurnComplete();
       },
-      close() {},
+      close() { mockCloseCount++; },
     }),
     connectLiveTranscribe: async ({ callbacks }) => ({
-      sendRealtimeInput() { callbacks.onFinal('Synthetic standup test'); },
-      close() {},
+      sendRealtimeInput() {
+        callbacks.onFinal('This is a');
+        callbacks.onFinal('stand up test.');
+      },
+      close() { mockCloseCount++; },
     }),
   },
 });
@@ -51,6 +57,8 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
   const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/ws/' + path + '?' + params);
   sockets.add(ws);
   let ready = false, audio = false, turnDone = false;
+  let finalWords = '';
+  const closeCountBefore = mockCloseCount;
   try {
     await new Promise<void>((pass, fail) => {
       const alarm = setTimeout(() => fail(new Error(kind + ' exceeded the smoke-test deadline.')), live ? 38_000 : 4_000);
@@ -68,6 +76,10 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
           return;
         }
         if (m.type === 'closed') { stop('provider closed the session.'); return; }
+        if (kind === 'interview' && m.type === 'interrupted') {
+          stop('provider interrupted the response.');
+          return;
+        }
         if (m.type === 'ready' && !ready) {
           ready = true;
           if (kind === 'reconnect') { done(); return; }
@@ -87,18 +99,22 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
           audio = true;
         } else if (ready && m.type === 'turnComplete') {
           turnDone = true;
-        } else if (ready && kind === 'transcribe' && m.type === 'final' && typeof m.text === 'string' && /\bstand[\s-]*up\b/i.test(m.text)) {
-          done();
+        } else if (ready && kind === 'transcribe' && m.type === 'final' && typeof m.text === 'string') {
+          finalWords = (finalWords + ' ' + m.text).slice(-600);
+          if (/\bthis\s+is\b/i.test(finalWords) && /\bstand[\s-]*up\s+test\b/i.test(finalWords)) done();
         }
         if (kind === 'interview' && audio && turnDone) done();
       });
     });
   } finally {
     ws.close();
+    const tracker = getLiveSessionTracker(app);
+    for (let i = 0; i < 40 && tracker?.activeCount(); i++) await sleep(25);
+    if (tracker?.activeCount() !== 0) throw new Error(kind + ': local session cleanup not observed.');
+    if (!live && mockCloseCount !== closeCountBefore + 1) {
+      throw new Error(kind + ': expected exactly one close of the mock provider session.');
+    }
   }
-  const tracker = getLiveSessionTracker(app);
-  for (let i = 0; i < 40 && tracker?.activeCount(); i++) await sleep(25);
-  if (tracker?.activeCount() !== 0) throw new Error(kind + ': session cleanup not observed.');
   console.log('PASS ' + kind + ' (' + (live ? 'live provider' : 'mock provider') + ')');
 }
 
@@ -106,6 +122,18 @@ try {
   await session('interview');
   await session('transcribe');
   await session('reconnect');
+  if (!live) {
+    mockInterrupted = true;
+    let rejectedAsInterrupted = false;
+    try {
+      await session('interview');
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('provider interrupted the response')) throw error;
+      rejectedAsInterrupted = true;
+    }
+    if (!rejectedAsInterrupted) throw new Error('An interrupted interview incorrectly passed.');
+    console.log('PASS interrupted turn rejected (mock provider)');
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Unknown smoke-test failure.');
   process.exitCode = 1;
