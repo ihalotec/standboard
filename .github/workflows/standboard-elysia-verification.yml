@@ -1,0 +1,20 @@
+name: Standboard Elysia migration verification
+on:
+  push:
+    branches: [ci/dot-standboard-elysia-sync]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - run: npx --yes bun@1.4.5 install --frozen-lockfile
+      - run: npx --yes bun@1.4.5 run test
+      - run: npx --yes bun@1.4.5 run build
