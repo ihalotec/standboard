@@ -25,9 +25,11 @@ import type {
   TeamMember,
 } from '../types/standup';
 import {
+  buildInterviewPromptConfig,
   formatLongDate,
   getActiveDivisionMembers,
   isValidMeetUrl,
+  type InterviewLanguage,
 } from '../utils/standupLogic';
 import {
   fileToBase64,
@@ -75,6 +77,11 @@ interface StandupLiveViewProps {
 }
 
 const VOICES = ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const;
+const INTERVIEW_LANGUAGES: ReadonlyArray<{ id: InterviewLanguage; label: string }> = [
+  { id: 'id', label: 'Bahasa Indonesia' },
+  { id: 'en', label: 'English' },
+  { id: 'auto', label: 'Auto (ID / EN)' },
+];
 
 export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   division,
@@ -153,6 +160,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   // 1. Live AI Voice Interviewer (gemini-3.8-live via /ws/live-interview)
   // =========================================================================
   const [voiceName, setVoiceName] = useState<(typeof VOICES)[number]>('Zephyr');
+  const [interviewLanguage, setInterviewLanguage] = useState<InterviewLanguage>('id');
   const [interviewStatus, setInterviewStatus] = useState<
     'idle' | 'connecting' | 'live' | 'error'
   >('idle');
@@ -269,11 +277,18 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       interviewStreamRef.current = stream;
 
+      const memberDisplayName = activeMember?.name ?? 'Team Member';
+      const promptConfig = buildInterviewPromptConfig(
+        memberDisplayName,
+        division.name,
+        interviewLanguage
+      );
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const qs = new URLSearchParams({
-        memberName: activeMember?.name ?? 'Team Member',
+        memberName: memberDisplayName,
         divisionName: division.name,
         voice: voiceName,
+        language: interviewLanguage,
       });
       const ws = new WebSocket(
         `${protocol}//${window.location.host}/ws/live-interview?${qs.toString()}`
@@ -309,7 +324,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(
                 JSON.stringify({
-                  text: `Hi, I'm ${activeMember?.name ?? 'ready'}. Please start my daily standup interview.`,
+                  text: promptConfig.openingMessage,
                 })
               );
             }
@@ -607,14 +622,14 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="rounded-xl border border-[#E2E0D8] bg-white px-3 py-2 font-mono text-xs font-semibold text-[#37433E] tabular-nums">
+          <div className="flex min-h-[42px] items-center rounded-xl border border-[#E2E0D8] bg-white px-3 py-2 font-mono text-xs font-semibold text-[#37433E] tabular-nums">
             Session {formattedClock}
           </div>
           <button
             type="button"
             onClick={() => void handlePublish()}
             disabled={publishing || selectedDraftsCount === 0}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0 sm:flex-initial"
           >
             <CheckCircle2 className="h-4 w-4" />
             {publishing
@@ -635,7 +650,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
 
       {/* Session Roster & Speaker Persona Bar */}
       <section className="flex flex-col gap-3 rounded-2xl border border-[#E6E4DD] bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3 overflow-x-auto">
+        <div className="flex items-center gap-3 overflow-x-auto pb-0.5 sm:pb-0">
           <span className="text-xs font-semibold text-[#6B7973] whitespace-nowrap">
             Session Team
           </span>
@@ -644,7 +659,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               <span
                 key={m.id}
                 title={`${m.name} (${m.role})`}
-                className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold"
                 style={{ backgroundColor: m.avatarBg, color: m.avatarText }}
               >
                 {m.initials}
@@ -667,7 +682,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             id="live-speaker-select"
             value={activeMember?.id ?? ''}
             onChange={(e) => setActiveMemberId(e.target.value)}
-            className="rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+            className="min-h-[38px] flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:flex-initial"
           >
             {activeMembers.map((m) => (
               <option key={m.id} value={m.id}>
@@ -715,12 +730,12 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   onClick={() => onRequestCreateMeet(meetTitle.trim() || `${division.name} Standup`)}
                   disabled={meetLoading}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Video className="h-3.5 w-3.5" />
                   {meetLoading ? 'Creating...' : 'Create Google Meet Room'}
@@ -729,7 +744,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                   type="button"
                   onClick={onLoadMeetHistory}
                   disabled={meetLoading}
-                  className="rounded-xl border border-[#DCDAD2] bg-white px-3 py-2 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] whitespace-nowrap shrink-0"
+                  className="min-h-[42px] rounded-xl border border-[#DCDAD2] bg-white px-3 py-2 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] whitespace-nowrap shrink-0"
                 >
                   Recent Conferences
                 </button>
@@ -843,7 +858,24 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center shrink-0">
+              <label htmlFor="ai-language-select" className="sr-only">
+                AI Interviewer Language
+              </label>
+              <select
+                id="ai-language-select"
+                value={interviewLanguage}
+                onChange={(e) => setInterviewLanguage(e.target.value as InterviewLanguage)}
+                disabled={interviewStatus === 'live' || interviewStatus === 'connecting'}
+                className="min-h-[38px] w-full rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none sm:w-auto"
+              >
+                {INTERVIEW_LANGUAGES.map((lang) => (
+                  <option key={lang.id} value={lang.id} className="text-[#17211D]">
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+
               <label htmlFor="ai-voice-select" className="sr-only">
                 AI Interviewer Voice
               </label>
@@ -852,7 +884,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 value={voiceName}
                 onChange={(e) => setVoiceName(e.target.value as (typeof VOICES)[number])}
                 disabled={interviewStatus === 'live' || interviewStatus === 'connecting'}
-                className="rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none"
+                className="min-h-[38px] w-full rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none sm:w-auto"
               >
                 {VOICES.map((v) => (
                   <option key={v} value={v} className="text-[#17211D]">
@@ -872,12 +904,12 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             </div>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="mt-4 flex flex-col items-stretch gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             {interviewStatus === 'live' ? (
               <button
                 type="button"
                 onClick={stopVoiceInterview}
-                className="inline-flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-600 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-600 whitespace-nowrap shrink-0"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
                 End Voice Interview
@@ -887,7 +919,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 type="button"
                 onClick={() => void startVoiceInterview()}
                 disabled={interviewStatus === 'connecting'}
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#134E3E] hover:bg-emerald-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#134E3E] hover:bg-emerald-50 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 {interviewStatus === 'connecting' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -901,7 +933,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             )}
 
             {interviewStatus === 'live' && (
-              <span className="inline-flex items-center gap-2 text-xs font-medium text-emerald-100">
+              <span className="inline-flex items-center justify-center gap-2 text-xs font-medium text-emerald-100 sm:justify-start">
                 <span className="h-2 w-2 rounded-full bg-emerald-300 animate-pulse" />
                 <Volume2 className="h-3.5 w-3.5" />
                 Live microphone streaming · Speak naturally
@@ -912,7 +944,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               <button
                 type="button"
                 onClick={() => void saveInterviewToRoom()}
-                className="ml-auto rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 whitespace-nowrap shrink-0"
+                className="min-h-[42px] rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 whitespace-nowrap shrink-0 sm:ml-auto"
               >
                 Send Interview to Room Transcript
               </button>
@@ -942,16 +974,16 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         {/* Left: Live Room Messages & Audio Transcription Tools */}
         <section className="flex flex-col rounded-2xl border border-[#E6E4DD] bg-white xl:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0EFEA] px-5 py-3.5">
+          <div className="flex flex-col items-stretch gap-2.5 border-b border-[#F0EFEA] px-4 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
             <h2 className="text-sm font-bold text-[#17211D]">
               Conversation & Audio Transcription
             </h2>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
               {transcribeStatus === 'listening' ? (
                 <button
                   type="button"
                   onClick={stopLiveTranscription}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap shrink-0"
                 >
                   <MicOff className="h-3.5 w-3.5" />
                   Stop Dictation
@@ -961,7 +993,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                   type="button"
                   onClick={() => void startLiveTranscription()}
                   disabled={transcribeStatus === 'connecting'}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] hover:bg-[#EFECE5] disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] hover:bg-[#EFECE5] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Mic className="h-3.5 w-3.5 text-[#0B6B53]" />
                   {transcribeStatus === 'connecting'
@@ -982,7 +1014,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingAudio}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-white px-3 py-1.5 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-white px-3 py-1.5 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 {uploadingAudio ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1033,7 +1065,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {/* Scrollable Room Feed */}
           <div
             ref={feedContainerRef}
-            className="flex-1 space-y-3 overflow-y-auto p-5 max-h-[380px]"
+            className="flex-1 space-y-3 overflow-y-auto p-3.5 max-h-[320px] sm:max-h-[380px] sm:p-5"
           >
             {messages.map((msg) => (
               <div
@@ -1062,7 +1094,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {/* Room Message Composer */}
           <form
             onSubmit={(e) => void handleSendRoomMessage(e)}
-            className="flex items-center gap-2 border-t border-[#F0EFEA] p-4"
+            className="flex items-center gap-2 border-t border-[#F0EFEA] p-3 sm:p-4"
           >
             <input
               type="text"
@@ -1070,13 +1102,13 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               onChange={(e) => setComposerText(e.target.value)}
               placeholder={`Share an update as ${activeMember?.name ?? 'teammate'}...`}
               aria-label="Send standup room message"
-              className="flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3.5 py-2.5 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
             />
             <button
               type="submit"
               disabled={sendingMsg || !composerText.trim()}
               aria-label="Send message"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0B6B53] px-4 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#0B6B53] px-4 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0 sm:h-10"
             >
               <Send className="h-3.5 w-3.5" />
               Post
@@ -1212,7 +1244,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 onSubmit={(e) => void handleAddManualDraft(e)}
                 className="mt-3 space-y-2 rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] p-3"
               >
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <select
                     aria-label="Draft category"
                     value={manualDraftCategory}
@@ -1221,7 +1253,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                         e.target.value as LiveDraftActivity['category']
                       )
                     }
-                    className="rounded-lg border border-[#DCDAD2] bg-white px-2 py-1.5 text-xs font-semibold text-[#17211D]"
+                    className="min-h-[38px] rounded-lg border border-[#DCDAD2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#17211D]"
                   >
                     <option value="plan">Plan</option>
                     <option value="completed">Completed</option>
@@ -1232,7 +1264,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                     value={manualDraftText}
                     onChange={(e) => setManualDraftText(e.target.value)}
                     placeholder="Add standup item..."
-                    className="flex-1 rounded-lg border border-[#DCDAD2] bg-white px-2.5 py-1.5 text-xs text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-[#DCDAD2] bg-white px-2.5 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:py-1.5 sm:text-xs"
                   />
                 </div>
                 <div className="flex justify-end gap-2">

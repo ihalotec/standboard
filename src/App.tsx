@@ -33,7 +33,10 @@ import { TasksView } from './components/TasksView';
 import { ReportsView } from './components/ReportsView';
 import { StandupLiveView } from './components/StandupLiveView';
 import { AiCoachView } from './components/AiCoachView';
+import { FloatingAiAssistant } from './components/FloatingAiAssistant';
 import { RemindersTeamView } from './components/RemindersTeamView';
+import { useAiAssistantChat } from './hooks/useAiAssistantChat';
+import { useTheme } from './hooks/useTheme';
 import {
   ConfirmDialog,
   type ConfirmDialogState,
@@ -48,6 +51,7 @@ export default function App() {
   const [activeDivisionId, setActiveDivisionId] = useState<DivisionId>('engineering');
   const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_TODAY);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   // Google Workspace Auth & API states (in-memory token only)
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -308,6 +312,8 @@ export default function App() {
     );
   }, [workspace, activeDivisionId]);
 
+  const aiChat = useAiAssistantChat(activeDivision);
+
   const todayMetrics = useMemo(() => {
     if (!workspace) {
       return {
@@ -405,14 +411,16 @@ export default function App() {
         onGoogleSignOut={() => void handleGoogleSignOut()}
         mobileOpen={mobileMenuOpen}
         onToggleMobile={setMobileMenuOpen}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+      <main className="min-w-0 flex-1 px-3.5 pt-4 pb-32 sm:px-6 sm:pt-5 lg:px-8 lg:pt-7 lg:pb-14">
         <div className="mx-auto max-w-[1220px]">
           {authError && (
             <div
               role="alert"
-              className="mb-5 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+              className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
             >
               <span>{authError}</span>
               <button
@@ -565,7 +573,9 @@ export default function App() {
             />
           )}
 
-          {activeNav === 'coach' && <AiCoachView division={activeDivision} />}
+          {activeNav === 'coach' && (
+            <AiCoachView division={activeDivision} chat={aiChat} />
+          )}
 
           {activeNav === 'reminders' && (
             <RemindersTeamView
@@ -599,6 +609,14 @@ export default function App() {
           )}
         </div>
       </main>
+
+      {activeNav !== 'coach' && (
+        <FloatingAiAssistant
+          division={activeDivision}
+          chat={aiChat}
+          onOpenFullPage={() => setActiveNav('coach')}
+        />
+      )}
 
       <ConfirmDialog
         dialog={confirmDialog}

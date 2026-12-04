@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createSeedWorkspace, DEFAULT_TODAY } from '../data/seedWorkspace';
 import {
   addDays,
+  buildChatHistoryPayload,
+  buildInterviewPromptConfig,
   buildLiveGeminiClientOptions,
   buildStandupCsv,
   computeTaskStats,
@@ -17,9 +19,16 @@ import {
   getMondayOfWeek,
   getWeekDates,
   isValidMeetUrl,
+  normalizeInterviewLanguage,
   validateStandupInput,
   validateTaskInput,
 } from './standupLogic';
+import {
+  getNextTheme,
+  parseStoredTheme,
+  resolveInitialTheme,
+  THEME_STORAGE_KEY,
+} from './theme';
 
 test('week calendar helpers anchor Monday through Sunday cleanly', () => {
   assert.equal(getMondayOfWeek('2026-12-03'), '2026-11-30');
@@ -145,4 +154,61 @@ test('extractErrorMessage reads Error, WebSocket ErrorEvent, and string errors c
   assert.equal(extractErrorMessage('Plain failure', 'fallback'), 'Plain failure');
   assert.equal(extractErrorMessage(null, 'fallback'), 'fallback');
 });
+
+test('AI voice interview language normalization and Indonesian/English prompt generation work cleanly', () => {
+  assert.equal(normalizeInterviewLanguage('id'), 'id');
+  assert.equal(normalizeInterviewLanguage('en'), 'en');
+  assert.equal(normalizeInterviewLanguage('auto'), 'auto');
+  assert.equal(normalizeInterviewLanguage('invalid'), 'en');
+  assert.equal(normalizeInterviewLanguage(null), 'en');
+
+  const idPrompt = buildInterviewPromptConfig('Budi', 'Engineering', 'id');
+  assert.ok(idPrompt.systemInstruction.includes('Bahasa Indonesia'));
+  assert.ok(idPrompt.systemInstruction.includes('Budi'));
+  assert.ok(idPrompt.systemInstruction.includes('"kamu"'));
+  assert.ok(idPrompt.openingMessage.includes('santai'));
+
+  const autoPrompt = buildInterviewPromptConfig('Budi', 'Engineering', 'auto');
+  assert.ok(autoPrompt.systemInstruction.includes('Bahasa Indonesia'));
+  assert.ok(autoPrompt.systemInstruction.includes('English'));
+  assert.ok(autoPrompt.systemInstruction.includes('casual'));
+
+  const enPrompt = buildInterviewPromptConfig('Elena', 'Design', 'en');
+  assert.ok(enPrompt.systemInstruction.includes('Elena'));
+  assert.ok(enPrompt.systemInstruction.includes('casual'));
+  assert.ok(enPrompt.openingMessage.includes('casual standup'));
+});
+
+test('buildChatHistoryPayload strips welcome placeholders and blank messages', () => {
+  const payload = buildChatHistoryPayload([
+    { id: 'welcome-1', role: 'model', text: 'Welcome!' },
+    { id: 'u-1', role: 'user', text: 'Ada blocker apa hari ini?' },
+    { id: 'm-1', role: 'model', text: 'Ada 2 blocker aktif.' },
+    { id: 'u-2', role: 'user', text: '   ' },
+  ]);
+  assert.deepEqual(payload, [
+    { role: 'user', text: 'Ada blocker apa hari ini?' },
+    { role: 'model', text: 'Ada 2 blocker aktif.' },
+  ]);
+});
+
+test('theme helpers resolve stored preference, system fallback, and toggling safely', () => {
+  assert.equal(THEME_STORAGE_KEY, 'standboard-theme');
+  assert.equal(parseStoredTheme('dark'), 'dark');
+  assert.equal(parseStoredTheme('light'), 'light');
+  assert.equal(parseStoredTheme('unknown'), null);
+  assert.equal(parseStoredTheme(null), null);
+
+  assert.equal(resolveInitialTheme('dark', false), 'dark');
+  assert.equal(resolveInitialTheme('light', true), 'light');
+  assert.equal(resolveInitialTheme(null, true), 'dark');
+  assert.equal(resolveInitialTheme(null, false), 'light');
+  assert.equal(resolveInitialTheme('invalid', true), 'dark');
+
+  assert.equal(getNextTheme('light'), 'dark');
+  assert.equal(getNextTheme('dark'), 'light');
+});
+
+
+
 

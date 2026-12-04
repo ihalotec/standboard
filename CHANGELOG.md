@@ -2,6 +2,36 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.6] - 2026-12-03
+
+### Changed
+- **Mobile-First Responsive UI/UX Across All Views**:
+  - Added a sticky mobile bottom navigation bar (`Standup`, `Tasks`, `Reports`, `Live`, `Team`) and quick workspace team switcher in the compact mobile header so every primary view and team switch is one thumb-tap away while keeping aggregate sticky chrome under 15% of viewport height.
+  - Replaced wide horizontal-scrolling tables in **Tasks** and **Team Directory** with stacked mobile cards (`md:hidden`) while preserving full desktop data tables (`md:block`).
+  - Upgraded **Check-in**, **Create/Edit Task**, and **Confirmation** modals into mobile-friendly scrollable bottom sheets with 44px+ touch targets, 2-column action footers, and responsive date/momentum grids.
+  - Refined **Standup** week strip, **Reports** 10-day tiles and velocity chart labels, **Standup Live** controls, **Reminders** 7-day selector, and **Floating AI Assistant** positioning above the mobile bottom bar for clean zero-overflow mobile ergonomics.
+
+## [1.0.5] - 2026-12-03
+
+### Added
+- **Light / Dark Mode Toggle with Persistence**: Added a cohesive obsidian-emerald dark color palette across all views, modals, charts, floating AI Assistant, and Google Sign-In button, with an accessible theme toggle in both the desktop sidebar and mobile header, instant flash-free boot initialization, and `localStorage` persistence (`standboard-theme`).
+
+## [1.0.4] - 2026-12-03
+
+### Added
+- **Floating Expandable AI Assistant Across All Pages**: Added a persistent bottom-right `AI Assistant` floating launcher and expandable chat panel (`FloatingAiAssistant`) available on Standup, Tasks, Reports, Standup Live, and Reminders & Team pages, sharing the same conversation thread and model/High Thinking settings with the full `AI Assistant` view.
+- **Natural Bahasa Indonesia / English Chat Matching**: Updated `/api/ai/chat` so the assistant naturally matches the user's language (Bahasa Indonesia or English).
+
+## [1.0.3] - 2026-12-03
+
+### Changed
+- **Casual AI Voice Interviewer Tone**: Updated the `gemini-3.8-live` interviewer persona and opening prompts across Bahasa Indonesia (using relaxed `kamu`/`aku` instead of formal `Anda`), English, and Auto modes to sound like a friendly, laid-back teammate rather than a formal interviewer.
+
+## [1.0.2] - 2026-12-03
+
+### Added
+- **Bahasa Indonesia AI Voice Interview**: Added a language selector (`Bahasa Indonesia`, `English`, `Auto (ID / EN)`) to the AI Standup Voice Interviewer (`gemini-3.8-live`) with native Bahasa Indonesia interviewer instructions and opening greeting, and updated transcript extraction (`gemini-4-hydrogen`) to preserve the speaker's original language.
+
 ## [1.0.1] - 2026-12-03
 
 ### Fixed
