@@ -13,11 +13,13 @@ import {
   type LiveServerMessage,
 } from '@google/genai';
 import { createSeedWorkspace } from './src/data/seedWorkspace';
+import { openWorkspace, WorkspaceRecoveryRequired } from './src/data/workspaceStore';
 import {
   buildInterviewPromptConfig,
   buildLiveGeminiClientOptions,
   extractErrorMessage,
   isValidMeetUrl,
+  isValidCalendarDate,
   normalizeInterviewLanguage,
   validateStandupInput,
   validateTaskInput,
@@ -91,23 +93,6 @@ function getLiveGeminiClient(): GoogleGenAI {
   return new GoogleGenAI(buildLiveGeminiClientOptions(apiKey));
 }
 
-function loadWorkspace(): WorkspaceState {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as WorkspaceState;
-      if (parsed && Array.isArray(parsed.members) && Array.isArray(parsed.entries)) {
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.error('Failed to read persisted workspace, seeding fresh state:', err);
-  }
-  const seed = createSeedWorkspace();
-  saveWorkspace(seed);
-  return seed;
-}
-
 function saveWorkspace(state: WorkspaceState): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -128,9 +113,24 @@ function cleanString(value: unknown, maxLen = 500): string {
 }
 
 async function startServer() {
-  let workspace = loadWorkspace();
-
   const app = express();
+  let workspace: WorkspaceState;
+  try {
+    workspace = openWorkspace(DATA_FILE, createSeedWorkspace);
+  } catch (error) {
+    if (!(error instanceof WorkspaceRecoveryRequired)) throw error;
+    console.error(error.message);
+    app.use((_req, res) => {
+      res.status(503).json({
+        code: 'WORKSPACE_RECOVERY_REQUIRED',
+        error: 'Stored workspace could not be opened. Restore a valid copy and restart.',
+      });
+    });
+    app.listen(PORT, '0.0.0.0', () => {
+      console.error('StandBoard is running in recovery mode; workspace writes are disabled.');
+    });
+    return;
+  }
   app.use(express.json({ limit: '20mb' }));
 
   // Health & Workspace bootstrap
@@ -282,7 +282,7 @@ async function startServer() {
     const assigneeId = cleanString(body.assigneeId, 80);
     const status = (cleanString(body.status, 20) || 'todo') as TaskStatus;
     const priority = (cleanString(body.priority, 20) || 'medium') as TaskPriority;
-    const dueDate = cleanString(body.dueDate, 20);
+    const dueDate = typeof body.dueDate === 'string' ? body.dueDate.trim() : '';
     const notes = cleanString(body.notes, 1000);
     const googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
     const googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
@@ -333,6 +333,12 @@ async function startServer() {
     }
 
     const body = req.body ?? {};
+    const nextDue =
+      typeof body.dueDate === 'string' ? body.dueDate.trim() : '';
+    if (body.dueDate !== undefined && !isValidCalendarDate(nextDue)) {
+      res.status(400).json({ error: 'Due date must be a valid YYYY-MM-DD date.' });
+      return;
+    }
     if (body.title !== undefined) {
       const nextTitle = cleanString(body.title, 180);
       if (!nextTitle) {
@@ -368,8 +374,7 @@ async function startServer() {
       task.priority = nextPriority;
     }
     if (body.dueDate !== undefined) {
-      const nextDue = cleanString(body.dueDate, 20);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) task.dueDate = nextDue;
+      task.dueDate = nextDue;
     }
     if (body.notes !== undefined) {
       task.notes = cleanString(body.notes, 1000);
@@ -529,7 +534,7 @@ async function startServer() {
     workspace.reminderLogs.unshift(log);
     workspace.reminderLogs = workspace.reminderLogs.slice(0, 30);
     saveWorkspace(workspace);
-    res.json({ log, workspace });
+    res.json({ deliveryStatus: 'logged_only', log, workspace });
   });
 
   // Save created Google Meet space metadata

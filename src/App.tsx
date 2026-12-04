@@ -455,11 +455,12 @@ export default function App() {
                 const res = await workspaceApi.carryOverTask(taskId, selectedDate);
                 setWorkspace(res.workspace);
               }}
-              onSendQuickReminder={async (recipientNames) => {
+              onLogQuickReminder={async (recipientNames) => {
                 const res = await workspaceApi.sendReminderNow(activeDivisionId, {
                   recipientNames,
                   message: activeReminderConfig.customPrompt,
                 });
+                if (res.deliveryStatus !== 'logged_only') throw new Error('Reminder log was not confirmed.');
                 setWorkspace(res.workspace);
               }}
               onOpenLiveRoom={() => setActiveNav('live')}
@@ -591,11 +592,12 @@ export default function App() {
                 );
                 setWorkspace(res.workspace);
               }}
-              onSendReminderNow={async (recipientNames, message) => {
+              onLogReminderNow={async (recipientNames, message) => {
                 const res = await workspaceApi.sendReminderNow(activeDivisionId, {
                   recipientNames,
                   message,
                 });
+                if (res.deliveryStatus !== 'logged_only') throw new Error('Reminder log was not confirmed.');
                 setWorkspace(res.workspace);
               }}
               onAddMember={async (payload) => {

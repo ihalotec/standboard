@@ -55,7 +55,7 @@ interface StandupViewProps {
     mood: StandupEntry['mood'];
   }) => Promise<void>;
   onCarryOverTask: (taskId: string) => Promise<void>;
-  onSendQuickReminder: (recipientNames: string[]) => Promise<void>;
+  onLogQuickReminder: (recipientNames: string[]) => Promise<void>;
   onOpenLiveRoom: () => void;
   onOpenReports: () => void;
 }
@@ -73,7 +73,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
   holidays,
   onSaveStandup,
   onCarryOverTask,
-  onSendQuickReminder,
+  onLogQuickReminder,
   onOpenLiveRoom,
   onOpenReports,
 }) => {
@@ -85,7 +85,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
-  const [reminderSentNotice, setReminderSentNotice] = useState(false);
+  const [reminderLogState, setReminderLogState] = useState<'logging' | 'logged' | 'error' | null>(null);
   const [carryingTaskId, setCarryingTaskId] = useState<string | null>(null);
 
   const activeMembers = useMemo(
@@ -193,12 +193,16 @@ export const StandupView: React.FC<StandupViewProps> = ({
     setTimeout(() => setCopiedNotice(false), 2400);
   };
 
-  const handleNudgePending = async () => {
+  const handleLogPending = async () => {
     const names = missingMembers.map((m) => m.name);
     if (names.length === 0) return;
-    await onSendQuickReminder(names);
-    setReminderSentNotice(true);
-    setTimeout(() => setReminderSentNotice(false), 2800);
+    setReminderLogState('logging');
+    try {
+      await onLogQuickReminder(names);
+      setReminderLogState('logged');
+    } catch {
+      setReminderLogState('error');
+    }
   };
 
   const handleCarryOver = async (taskId: string) => {
@@ -722,14 +726,17 @@ export const StandupView: React.FC<StandupViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => void handleNudgePending()}
+                  onClick={() => void handleLogPending()}
+                  disabled={reminderLogState === 'logging'}
                   className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl border border-[#0B6B53]/25 bg-[#EAF7F2] px-3.5 py-2 text-xs font-semibold text-[#0B6B53] transition-colors hover:bg-[#D8EFE7]"
                 >
                   <BellRing className="h-3.5 w-3.5" />
-                  {reminderSentNotice
-                    ? 'Reminder Sent & Logged'
-                    : `Send Daily Reminder (${missingMembers.length})`}
+                  {reminderLogState === 'logging'
+                    ? 'Logging…'
+                    : `Log Daily Reminder (${missingMembers.length})`}
                 </button>
+                {reminderLogState === 'logged' && <p role="status" className="text-xs">Reminder logged. No messages were sent.</p>}
+                {reminderLogState === 'error' && <p role="alert" className="text-xs text-red-700">Could not confirm the reminder was logged. No delivery was attempted.</p>}
               </div>
             )}
           </div>

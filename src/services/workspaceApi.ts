@@ -111,7 +111,7 @@ export const workspaceApi = {
     divisionId: DivisionId,
     payload: { recipientNames: string[]; message: string }
   ) =>
-    jsonRequest<{ workspace: WorkspaceState }>(
+    jsonRequest<{ workspace: WorkspaceState; deliveryStatus: 'logged_only' }>(
       `/api/reminders/${encodeURIComponent(divisionId)}/send`,
       {
         method: 'POST',
