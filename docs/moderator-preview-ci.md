@@ -6,7 +6,7 @@ This is an isolated verification branch for RFC #8, not a deployment or a replac
 | --- | --- |
 | Unit | Moderator reducer and existing stand-up suite pass. |
 | Build | Frozen Bun lockfile installs; Vite production bundle builds. |
-| Browser | Chromium opens the built `/labs/ai-moderator` over loopback. Synthetic actors exercise independent consent, host-only controls, turn changes, takeover, and reload. No external browser request or uncaught error. |
+| Browser | Chromium opens the built `/labs/ai-moderator` over loopback. Synthetic actors exercise independent consent, host-only controls, turn changes, takeover, and reload. No external network is needed. The shell’s Google Fonts stylesheet is locally fulfilled with empty CSS; unexpected external requests are blocked and fail the test. |
 
 Record the tested commit and Actions run URL with the RFC. Keep feature acceptance separate from deploy approval. If adopted later, independently review changes to PR triggers and required checks before enabling them, and do not expose credentials to fork builds.
 

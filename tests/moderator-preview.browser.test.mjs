@@ -7,13 +7,22 @@ const require = createRequire(process.env.PLAYWRIGHT_BASE ?? import.meta.url);
 const { chromium, expect } = require('@playwright/test');
 
 test('simulated room honors consent, turn control, takeover and reload', async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+  });
   try {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const blocked = [];
     await context.route('**/*', route => {
-      if (new URL(route.request().url()).origin === origin) return route.continue();
-      blocked.push(new URL(route.request().url()).origin);
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === origin) return route.continue();
+      if (url.origin === 'https://fonts.googleapis.com' && url.pathname === '/css2' &&
+          request.resourceType() === 'stylesheet' && request.method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+      }
+      blocked.push(url.origin);
       return route.abort();
     });
     const page = await context.newPage();
