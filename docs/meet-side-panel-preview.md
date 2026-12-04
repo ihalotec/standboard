@@ -11,8 +11,8 @@ Join button and standalone workflow are unchanged.
 Run the app using its existing development command and open
 `/meet-side-panel.html` directly. Confirm the status says standalone preview.
 Select and explicitly confirm one of two fictional team sessions. Advance a
-speaker, start the local 90-second timer and type a fictional note. Changing
-the session clears the note and timer; refreshing starts unbound. This is
+speaker, start the local 90-second timer and type a fictional note. Choosing another session without confirming leaves the current note and timer
+intact. Only confirming a different session clears both; refreshing starts unbound. This is
 intentional for the preview. The panel makes no StandBoard workspace API calls,
 has no real records or media access, and saves nothing to local/session storage.
 It does not synchronize across participants.

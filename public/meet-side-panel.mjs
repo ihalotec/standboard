@@ -85,7 +85,7 @@ async function announceMeetState(win, status) {
   }
 }
 
-function mountPanel(win) {
+export function mountPanel(win) {
   const doc = win.document;
   const form = doc.getElementById('session-form');
   if (!form) return;
@@ -112,7 +112,7 @@ function mountPanel(win) {
   let deadline = null;
 
   function renderTimer() {
-    const remaining = getSecondsRemaining(deadline, performance.now());
+    const remaining = getSecondsRemaining(deadline, win.performance.now());
     timer.textContent = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
   }
   function renderSpeakers() {
@@ -122,34 +122,21 @@ function mountPanel(win) {
     start.disabled = advance.disabled = !selected || index >= selected.speakers.length;
     renderTimer();
   }
-  function clearSelection() {
-    selected = null;
-    deadline = null;
-    index = 0;
-    notes.value = '';
-    agenda.hidden = true;
-  }
-
-  picker.addEventListener('change', () => {
-    if (selected?.id !== picker.value) clearSelection();
-  });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const session = selectDemoSession(picker.value);
-    if (!session) {
-      clearSelection();
-      return;
-    }
-    if (selected === session) return;
-    clearSelection();
+    if (!session || selected === session) return;
     selected = session;
+    index = 0;
+    deadline = null;
+    notes.value = '';
     doc.getElementById('session-title').textContent = session.title;
     agenda.hidden = false;
     renderSpeakers();
   });
   start.addEventListener('click', () => {
     if (!selected || index >= selected.speakers.length) return;
-    deadline = performance.now() + SPEAKER_SECONDS * 1000;
+    deadline = win.performance.now() + SPEAKER_SECONDS * 1000;
     renderTimer();
   });
   advance.addEventListener('click', () => {
@@ -158,9 +145,9 @@ function mountPanel(win) {
     deadline = null;
     renderSpeakers();
   });
-  const ticker = setInterval(renderTimer, 250);
+  const ticker = win.setInterval(renderTimer, 250);
   win.addEventListener('pagehide', (event) => {
-    if (!event.persisted) clearInterval(ticker);
+    if (!event.persisted) win.clearInterval(ticker);
   });
   void announceMeetState(win, status);
 }
