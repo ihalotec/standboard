@@ -1,0 +1,67 @@
+name: Standboard CI and Lighthouse
+on:
+  push:
+    branches: [main, ci/dot-standboard-lighthouse]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: standboard-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Install locked dependencies
+        run: npx --yes bun@1.4.5 install --frozen-lockfile
+      - name: Run unit and API tests
+        run: npx --yes bun@1.4.5 run test
+      - name: Build
+        run: npx --yes bun@1.4.5 run build
+      - name: Run Lighthouse on the local production build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p lighthouse-reports
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          "$CHROME_PATH" --version
+          unset GEMINI_API_KEY GOOGLE_API_KEY
+          NODE_ENV=production PORT=4173 npx --yes bun@1.4.5 server.ts >"$RUNNER_TEMP/standboard-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:4173/api/health | grep -q '"ok":true'; then break; fi
+            sleep 1
+          done
+          curl --fail --silent --show-error http://127.0.0.1:4173/api/health | grep -q '"ok":true' || { cat "$RUNNER_TEMP/standboard-server.log"; exit 1; }
+          npx --yes lighthouse@13.7.0 http://127.0.0.1:4173/ \
+            --quiet --chrome-flags="--headless --disable-dev-shm-usage" \
+            --only-categories=performance,accessibility,best-practices,seo \
+            --output=json --output=html --output-path=./lighthouse-reports/standboard
+          node --input-type=module <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          import { readdirSync, readFileSync } from 'node:fs';
+          const path = readdirSync('lighthouse-reports').find(n => n.endsWith('.json'));
+          const report = JSON.parse(readFileSync('lighthouse-reports/' + path, 'utf8'));
+          if (report.runtimeError) throw new Error(report.runtimeError.message);
+          console.log('### Lighthouse mobile baseline (synthetic workspace)');
+          for (const c of Object.values(report.categories)) {
+            console.log('- ' + c.title + ': ' + (c.score === null ? 'not scored' : Math.round(c.score * 100)));
+          }
+          JS
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: standboard-lighthouse
+          path: lighthouse-reports/
+          if-no-files-found: ignore
+          retention-days: 7
