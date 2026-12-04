@@ -134,6 +134,9 @@ function validateSessionOwnership(
       error: 'Live session belongs to a different division.',
     };
   }
+  if (!registered && sessionId !== getDefaultLiveSessionId(divisionId)) {
+    return { ok: false, error: 'Live session is not available in this division.' };
+  }
   return { ok: true, sessionId };
 }
 
@@ -1261,6 +1264,15 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
                     Boolean(nextDraft.divisionId) &&
                     ALLOWED_DIVISIONS.has(nextDraft.divisionId as DivisionId) &&
                     Boolean(nextDraft.sessionId);
+                  if (hasDivisionAndSession) {
+                    const sessionCheck = validateSessionOwnership(
+                      draft, nextDraft.divisionId as DivisionId, nextDraft.sessionId
+                    );
+                    if (!sessionCheck.ok) {
+                      set.status = 400;
+                      return { commit: false, value: { error: sessionCheck.error } };
+                    }
+                  }
                   const validOwner =
                     hasDivisionAndSession &&
                     nextDraft.needsConfirmation !== true &&

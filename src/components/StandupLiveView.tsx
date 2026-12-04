@@ -201,6 +201,9 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   const interviewStreamRef = useRef<MediaStream | null>(null);
   const interviewPlayerRef = useRef<Pcm24kPlayer | null>(null);
   const interviewActiveRef = useRef(false);
+  const interviewGeneration = useRef(0);
+  const transcriptionGeneration = useRef(0);
+  const sessionMounted = useRef(false);
 
   // =========================================================================
   // 2. Live Mic Transcription (gemini-3.5-transcribe-live via /ws/live-transcribe)
@@ -231,6 +234,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   }, [activeMembers, activeMemberId]);
 
   const cleanupInterviewResources = () => {
+    interviewGeneration.current += 1;
     interviewActiveRef.current = false;
     try {
       interviewWsRef.current?.close();
@@ -260,6 +264,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   };
 
   const cleanupTranscribeResources = () => {
+    transcriptionGeneration.current += 1;
     transcribeActiveRef.current = false;
     try {
       transcribeWsRef.current?.close();
@@ -288,32 +293,13 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   };
 
   useEffect(() => {
-    cleanupInterviewResources();
-    cleanupTranscribeResources();
-    setInterviewStatus('idle');
-    setTranscribeStatus('idle');
-    setInterviewError(null);
-    setTranscribeError(null);
-    setUploadError(null);
-    setExtractError(null);
-    setDraftError(null);
-    setPublishError(null);
-    setPublishNotice(null);
-    setSessionError(null);
-    setInterviewTurns([]);
-    setInterimTranscript('');
-    setFinalTranscript('');
-    setComposerText('');
-    setShowNewSessionForm(false);
-    setNewSessionTitle('');
-  }, [division.id, activeSessionId]);
-
-  useEffect(() => {
     setMeetTitle(`${division.name} Daily Standup`);
   }, [division.name]);
 
   useEffect(() => {
+    sessionMounted.current = true;
     return () => {
+      sessionMounted.current = false;
       cleanupInterviewResources();
       cleanupTranscribeResources();
     };
@@ -321,13 +307,20 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
 
   const startVoiceInterview = async () => {
     stopLiveTranscription();
+    const generation = ++interviewGeneration.current;
+    const isCurrent = () => sessionMounted.current && interviewGeneration.current === generation;
     setInterviewError(null);
     setInterviewStatus('connecting');
     setInterviewTurns([]);
 
     try {
       const token = await getGoogleIdToken();
+      if (!isCurrent()) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isCurrent()) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       interviewStreamRef.current = stream;
 
       const memberDisplayName = activeMember?.name ?? 'Team Member';
@@ -367,6 +360,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       };
 
       socket.subscribe((event) => {
+        if (!isCurrent() || interviewWsRef.current !== socket) return;
         try {
           const data = (
             typeof event.data === 'string' ? JSON.parse(event.data) : event.data
@@ -420,6 +414,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       });
 
       socket.on('error', () => {
+        if (!isCurrent() || interviewWsRef.current !== socket) return;
         hadServerError = true;
         setInterviewError(
           !token && !interviewActiveRef.current
@@ -431,6 +426,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       });
 
       socket.on('close', () => {
+        if (!isCurrent() || interviewWsRef.current !== socket) return;
         if (!hadServerError && interviewActiveRef.current) {
           stopVoiceInterview();
         } else if (!hadServerError && !interviewActiveRef.current && interviewWsRef.current === socket) {
@@ -444,6 +440,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         }
       });
     } catch (err) {
+      if (!isCurrent()) return;
       setInterviewError(
         err instanceof Error
           ? err.message
@@ -475,13 +472,20 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
 
   const startLiveTranscription = async () => {
     stopVoiceInterview();
+    const generation = ++transcriptionGeneration.current;
+    const isCurrent = () => sessionMounted.current && transcriptionGeneration.current === generation;
     setTranscribeError(null);
     setTranscribeStatus('connecting');
     setInterimTranscript('');
 
     try {
       const token = await getGoogleIdToken();
+      if (!isCurrent()) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isCurrent()) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       transcribeStreamRef.current = stream;
 
       const socket = connectLiveTranscribeSocket({
@@ -507,6 +511,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       };
 
       socket.subscribe((event) => {
+        if (!isCurrent() || transcribeWsRef.current !== socket) return;
         try {
           const data = (
             typeof event.data === 'string' ? JSON.parse(event.data) : event.data
@@ -542,6 +547,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       });
 
       socket.on('error', () => {
+        if (!isCurrent() || transcribeWsRef.current !== socket) return;
         hadServerError = true;
         setTranscribeError(
           !token && !transcribeActiveRef.current
@@ -553,6 +559,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       });
 
       socket.on('close', () => {
+        if (!isCurrent() || transcribeWsRef.current !== socket) return;
         if (!hadServerError && transcribeActiveRef.current) {
           stopLiveTranscription();
         } else if (
@@ -570,6 +577,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         }
       });
     } catch (err) {
+      if (!isCurrent()) return;
       setTranscribeError(
         err instanceof Error
           ? err.message
@@ -587,8 +595,10 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     setUploadError(null);
     try {
       const base64 = await fileToBase64(file);
+      if (!sessionMounted.current) return;
       const mimeType = file.type || 'audio/mp3';
       const res = await workspaceApi.transcribeAudioFile(base64, mimeType);
+      if (!sessionMounted.current) return;
       setFinalTranscript((prev) =>
         prev ? `${prev}\n${res.transcript}`.trim() : res.transcript
       );
@@ -601,12 +611,15 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         });
       }
     } catch (err) {
+      if (!sessionMounted.current) return;
       setUploadError(
         err instanceof Error ? err.message : 'Failed to transcribe uploaded audio.'
       );
     } finally {
-      setUploadingAudio(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (sessionMounted.current) {
+        setUploadingAudio(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
     }
   };
 

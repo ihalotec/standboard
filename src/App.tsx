@@ -599,6 +599,7 @@ export default function App() {
 
           {activeNav === 'live' && (
             <StandupLiveView
+              key={`${activeDivision.id}:${activeLiveSessionId}`}
               division={activeDivision}
               selectedDate={selectedDate}
               members={workspace.members}

@@ -642,6 +642,57 @@ describe('WebSocket authentication & mock-Gemini disconnect lifecycle (/ws/live-
 });
 
 describe('RFC #8: Live Board isolation, atomic store failure protection, and AI owner confirmation', () => {
+  test('rejects unavailable Live Board sessions without mutating the workspace or calling AI', async () => {
+    const seed = createSeedWorkspace();
+    const sessionId = 'session-not-registered';
+    seed.liveDrafts.push({
+      id: 'ld-stale-session',
+      divisionId: 'engineering',
+      sessionId,
+      memberId: 'm-marcus',
+      category: 'plan',
+      text: 'Held for manual recovery',
+      selected: false,
+      source: 'manual',
+    });
+    const store = createMemoryWorkspaceStore(seed);
+    const app = createStandBoardApp({
+      store,
+      gemini: createStubGeminiService({
+        extractStandup: async () => {
+          throw new Error('Unavailable sessions must not call the provider');
+        },
+      }),
+      verifyWsAuth: createTokenAuthVerifier(),
+    });
+    const initial = JSON.stringify(store.getState());
+    const request = (path: string, method: string, body: object) =>
+      app.handle(new Request(`http://localhost/api${path}`, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }));
+    const scope = { divisionId: 'engineering', sessionId };
+    const attempts = [
+      ['/live/messages', 'POST', { ...scope, speakerId: 'm-marcus', text: 'Synthetic' }],
+      ['/live/drafts', 'POST', { ...scope, memberId: 'm-marcus', category: 'plan', text: 'Synthetic' }],
+      ['/ai/extract-standup', 'POST', { ...scope, transcript: 'Synthetic' }],
+      ['/live/publish', 'POST', { ...scope, date: '2026-12-03' }],
+      ['/live/drafts/ld-stale-session', 'PATCH', { selected: true }],
+    ] as const;
+    for (const [path, method, body] of attempts) {
+      const res = await request(path, method, body);
+      expect(res.status).toBe(400);
+      expect((await res.json() as { error: string }).error).toContain('Live session is not available');
+      expect(JSON.stringify(store.getState())).toBe(initial);
+    }
+    const legacy = await request('/live/messages', 'POST', {
+      divisionId: 'engineering', speakerId: 'm-marcus', text: 'Canonical default remains available'
+    });
+    expect(legacy.status).toBe(201);
+    expect(store.getState().liveMessages.at(-1)?.sessionId).toBe('session-engineering-default');
+  });
+
   test('isolates Live Board messages, AI extraction, and publishing across divisions, concurrent sessions, and legacy drafts', async () => {
     const seed = createSeedWorkspace();
     // Add a legacy draft with no divisionId or sessionId and clear default drafts for clean assertion

@@ -150,3 +150,37 @@ test('mobile navigation works and recovery state can retry into the workspace', 
   await menu.getByRole('button', { name: /^Tasks$/ }).click();
   await title(p, 'Tasks').waitFor();
 }, { width: 390, height: 844 }));
+
+test('switching sessions drops a delayed voice-note result instead of publishing it', async () => usePage(async p => {
+  await start(p);
+  await nav(p, /^Standup Live/, 'Standup Live');
+  let permit;
+  const gate = new Promise(resolve => { permit = resolve; });
+  let markRequested;
+  const requested = new Promise(resolve => { markRequested = resolve; });
+  const transcript = 'Synthetic delayed voice note from the old session';
+  await p.route('**/api/ai/transcribe', async route => {
+    markRequested();
+    await gate;
+    await route.fulfill({ json: { transcript, model: 'synthetic' } });
+  });
+  try {
+    await p.locator('input[type=file]').setInputFiles({
+      name: 'sample.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('synthetic fixture')
+    });
+    await requested;
+    await button(p, 'New Session').click();
+    await p.getByLabel('New live session title').fill('QA voice isolation');
+    await button(p, 'Create Session').click();
+    await p.getByLabel('New live session title').waitFor({ state: 'hidden' });
+    const response = p.waitForResponse(r => r.url().endsWith('/api/ai/transcribe'));
+    const posted = p.waitForRequest(r => r.url().endsWith('/api/live/messages') &&
+      r.method() === 'POST', { timeout: 650 }).then(() => true, () => false);
+    permit();
+    assert.ok((await response).ok());
+    assert.equal(await posted, false, 'The old session result must be discarded after switching');
+    assert.equal(await p.getByText(transcript, { exact: false }).count(), 0);
+  } finally {
+    permit();
+  }
+}));
