@@ -27,14 +27,7 @@ jobs:
           "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" install --frozen-lockfile
       - name: Create synthetic speech sample
         shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v espeak-ng >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends espeak-ng
-          fi
-          espeak-ng -v en-us -s 145 -w "$RUNNER_TEMP/gemini-qa.wav" "This is a standup test."
-          ffmpeg -nostdin -v error -i "$RUNNER_TEMP/gemini-qa.wav" -ac 1 -ar 16000 -f s16le "$RUNNER_TEMP/gemini-qa.pcm"
+        run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
       - name: Verify interview, transcription and reconnect against Gemini
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
