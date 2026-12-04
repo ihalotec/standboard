@@ -1,0 +1,6 @@
+{
+  "name": "StandBoard",
+  "description": "Collaborative remote standup workspace with daily reminders, progress tracking, team velocity analytics, Google Tasks and Meet integration, and live Gemini AI standup interviews.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

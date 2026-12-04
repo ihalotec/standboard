@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to StandBoard are documented in this file.
+
+## [1.0.1] - 2026-12-03
+
+### Fixed
+- **Gemini Live API WebSocket 404 (`gemini-3.8-live` & `gemini-3.5-transcribe-live`)**: Configured a dedicated server-side `v1beta` `GoogleGenAI` client for Live API sessions (`@google/genai` 3.x defaults to `v1`, which does not serve `BidiGenerateContent` and returned HTTP 404).
+- **Live Voice & Dictation Handshake / Cleanup**: Delayed audio streaming and the initial AI interviewer greeting until the server emits `ready` after Live setup completes, handled early client disconnects cleanly, and preserved visible error alerts on WebSocket failures.
+- **Error Reporting & Tests**: Added `ErrorEvent` message extraction and regression unit tests for Live client `v1beta` configuration and error formatting.
+
+## [1.0.0] - 2026-12-03
+
+### Added
+- **Daily Standup Board**: Multi-team remote standup board with 7-day calendar strip, daily KPI cards (Plans, Completed, Blockers, Pending Check-ins), member check-in modal, unfinished task carry-over, quick reminder nudges, and summary copy export.
+- **Tasks & Google Tasks Sync**: Sprint progress tracker with List/Board views, search and multi-facet filtering, CRUD modal, and live Google Tasks integration (list, import, push, complete, delete) protected by explicit user confirmation dialogs.
+- **Manager Reports & Velocity Dashboard**: Daily and Weekly rollups grouped by role or project, SVG team velocity trend chart, formula-safe CSV export, and **Executive Velocity Briefing** powered by `gemini-4-carbon` with `ThinkingLevel.HIGH`.
+- **Standup Live Room (Video Meet + AI Voice Interview + Transcription)**:
+  - Instant Google Meet conference room creation and recent conference history via Google Meet API (`meetings.space.created`, `meetings.space.readonly`).
+  - Real-time AI standup voice interviewer via `gemini-3.8-live` over WebSocket (16kHz PCM input, 24kHz gapless PCM output, live transcripts).
+  - Live microphone dictation via `gemini-3.5-transcribe-live` and pre-recorded voice note transcription via `gemini-3.5-transcribe`.
+  - Structured AI draft extraction (`gemini-4-hydrogen`) that converts transcripts directly into selectable daily standup items.
+- **Multi-Turn AI Assistant**: Scrollable Gemini standup chatbot with selectable personas, model picker (`gemini-4-hydrogen`, `gemini-3.1-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`), and High Thinking mode toggle.
+- **Daily Reminders & Team Directory**: Timezone-aware reminder scheduling, instant team nudges, delivery audit log, and team roster management.
+- **Automated Unit Tests**: Added `node:test` coverage for calendar helpers, velocity scoring, task metrics, input validation, CSV formula escaping, and Google Meet URL validation.

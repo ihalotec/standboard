@@ -1,0 +1,323 @@
+import React from 'react';
+import {
+  BarChart3,
+  BellRing,
+  Bot,
+  CalendarCheck2,
+  CheckSquare,
+  LogOut,
+  Menu,
+  Radio,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { DailyMetrics, Division, DivisionId } from '../types/standup';
+import { GoogleSignInButton } from './GoogleSignInButton';
+
+export type NavSection =
+  | 'standup'
+  | 'tasks'
+  | 'reports'
+  | 'live'
+  | 'coach'
+  | 'reminders';
+
+interface SidebarProps {
+  activeNav: NavSection;
+  onSelectNav: (nav: NavSection) => void;
+  divisions: Division[];
+  activeDivisionId: DivisionId;
+  onChangeDivision: (id: DivisionId) => void;
+  todayMetrics: DailyMetrics;
+  googleUser: User | null;
+  googleAuthBusy: boolean;
+  onGoogleSignIn: () => void;
+  onGoogleSignOut: () => void;
+  mobileOpen: boolean;
+  onToggleMobile: (open: boolean) => void;
+}
+
+const NAV_ITEMS: Array<{
+  id: NavSection;
+  label: string;
+  subtitle: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  {
+    id: 'standup',
+    label: 'Standup',
+    subtitle: 'Daily check-ins',
+    icon: CalendarCheck2,
+  },
+  {
+    id: 'tasks',
+    label: 'Tasks',
+    subtitle: 'Progress & Google Tasks',
+    icon: CheckSquare,
+  },
+  {
+    id: 'reports',
+    label: 'Reports',
+    subtitle: 'Velocity & recaps',
+    icon: BarChart3,
+  },
+  {
+    id: 'live',
+    label: 'Standup Live',
+    subtitle: 'Video Meet & AI Voice',
+    icon: Radio,
+  },
+  {
+    id: 'coach',
+    label: 'AI Assistant',
+    subtitle: 'Multi-turn Gemini chat',
+    icon: Bot,
+  },
+  {
+    id: 'reminders',
+    label: 'Reminders & Team',
+    subtitle: 'Schedules & roster',
+    icon: BellRing,
+  },
+];
+
+export const BrandMark: React.FC = () => (
+  <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+    <div
+      className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B6B53] text-white shadow-xs"
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
+        <rect x="4" y="6" width="10" height="2.2" rx="1.1" fill="currentColor" />
+        <rect x="4" y="10.8" width="7" height="2.2" rx="1.1" fill="currentColor" opacity="0.85" />
+        <path
+          d="M11.5 16.2L14.2 18.8L20 12.6"
+          stroke="currentColor"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+    <span className="font-display text-lg font-bold tracking-tight text-[#17211D]">
+      StandBoard
+    </span>
+  </div>
+);
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeNav,
+  onSelectNav,
+  divisions,
+  activeDivisionId,
+  onChangeDivision,
+  todayMetrics,
+  googleUser,
+  googleAuthBusy,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  mobileOpen,
+  onToggleMobile,
+}) => {
+  const activeDivision = divisions.find((d) => d.id === activeDivisionId) ?? divisions[0];
+
+  const renderSidebarBody = () => (
+    <div className="flex h-full flex-col justify-between bg-[#FBFBF9] px-3.5 py-5">
+      <div className="space-y-5 overflow-y-auto pr-0.5">
+        <div className="flex items-center justify-between px-1.5">
+          <BrandMark />
+          <button
+            type="button"
+            onClick={() => onToggleMobile(false)}
+            aria-label="Close navigation menu"
+            className="rounded-lg p-2 text-[#5D6B65] hover:bg-[#EFECE5] lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <nav aria-label="Primary workspace navigation" className="space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectNav(item.id);
+                  onToggleMobile(false);
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                  isActive
+                    ? 'bg-white text-[#0B6B53] shadow-2xs ring-1 ring-[#E4E2DA]'
+                    : 'text-[#4B5953] hover:bg-[#F2F0EA] hover:text-[#17211D]'
+                }`}
+              >
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                    isActive
+                      ? 'bg-[#E6F4EF] text-[#0B6B53]'
+                      : 'text-[#6A7872] group-hover:text-[#17211D]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold leading-tight">
+                    {item.label}
+                  </div>
+                  <div className="truncate text-xs text-[#73807B]">
+                    {item.subtitle}
+                  </div>
+                </div>
+                {isActive && (
+                  <span
+                    className="h-5 w-1 rounded-full bg-[#0B6B53]"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Division Switcher Card */}
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5">
+          <label
+            htmlFor="division-select"
+            className="block text-[11px] font-semibold tracking-wide text-[#6A7872]"
+          >
+            Workspace Team
+          </label>
+          <select
+            id="division-select"
+            value={activeDivisionId}
+            onChange={(e) => onChangeDivision(e.target.value as DivisionId)}
+            className="mt-2 w-full rounded-xl border border-[#DDDAD2] bg-[#FAF9F5] px-3 py-2 text-sm font-medium text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+          >
+            {divisions.map((div) => (
+              <option key={div.id} value={div.id}>
+                {div.name}
+              </option>
+            ))}
+          </select>
+          <p className="mt-2 text-xs leading-relaxed text-[#717F79]">
+            Standups, tasks, reminders, and velocity reports follow this team.
+          </p>
+        </div>
+
+        {/* Today's Standup Completion Card */}
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5">
+          <div className="flex items-center justify-between text-[11px] font-semibold tracking-wide text-[#6A7872]">
+            <span>Today · {activeDivision?.code}</span>
+            <span className="font-mono tabular-nums text-[#0B6B53]">
+              {todayMetrics.checkInRate}%
+            </span>
+          </div>
+          <div className="mt-1.5 text-sm font-semibold text-[#17211D] tabular-nums">
+            {todayMetrics.checkedInCount} of {todayMetrics.activeMembersCount} checked in
+          </div>
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#EAE8E1]">
+            <div
+              className="h-full rounded-full bg-[#0B6B53] transition-all duration-300"
+              style={{ width: `${todayMetrics.checkInRate}%` }}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectNav('standup');
+              onToggleMobile(false);
+            }}
+            className="mt-2.5 text-xs font-semibold text-[#0B6B53] hover:underline"
+          >
+            Open daily board →
+          </button>
+        </div>
+      </div>
+
+      {/* Google Workspace Account Footer */}
+      <div className="mt-4 border-t border-[#E6E4DD] pt-4">
+        {googleUser ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E6E4DD] bg-white px-3 py-2.5">
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-[#17211D]">
+                {googleUser.displayName || 'Google Workspace'}
+              </div>
+              <div className="truncate text-[11px] text-[#687570]">
+                {googleUser.email || 'Tasks & Meet connected'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onGoogleSignOut}
+              aria-label="Sign out of Google Workspace"
+              className="rounded-lg p-2 text-[#687570] hover:bg-[#F3F2EC] hover:text-[#17211D]"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="px-1 text-[11px] leading-snug text-[#687570]">
+              Connect Google Workspace for Tasks sync and instant Meet rooms.
+            </p>
+            <GoogleSignInButton
+              onClick={onGoogleSignIn}
+              disabled={googleAuthBusy}
+              label={googleAuthBusy ? 'Connecting...' : 'Sign in with Google'}
+              className="w-full"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Mobile Compact Header (< 15% viewport height: 56px on 844px = 6.6%) */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[#E6E4DD] bg-[#FBFBF9]/95 px-4 backdrop-blur-sm lg:hidden">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onToggleMobile(true)}
+            aria-label="Open navigation menu"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#17211D] hover:bg-[#EFECE5]"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <BrandMark />
+        </div>
+        <button
+          type="button"
+          onClick={() => onSelectNav('live')}
+          className="rounded-xl bg-[#0B6B53] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+        >
+          Standup Live
+        </button>
+      </header>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/35"
+            onClick={() => onToggleMobile(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] border-r border-[#E6E4DD] shadow-2xl">
+            {renderSidebarBody()}
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden w-[264px] shrink-0 border-r border-[#E6E4DD] lg:sticky lg:top-0 lg:block lg:h-screen">
+        {renderSidebarBody()}
+      </aside>
+    </>
+  );
+};
