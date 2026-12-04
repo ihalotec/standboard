@@ -1,7 +1,7 @@
 name: Standboard CI and Lighthouse
 on:
   push:
-    branches: [main, ci/dot-standboard-lighthouse, test/dot-standboard-release-coverage]
+    branches: [main, ci/dot-standboard-lighthouse, test/dot-standboard-release-coverage, test/dot-standboard-gemini-live-qa]
   pull_request:
     branches: [main, ci/dot-standboard-lighthouse]
   workflow_dispatch:
@@ -25,6 +25,8 @@ jobs:
         run: npx --yes bun@1.4.5 install --frozen-lockfile
       - name: Run unit and API tests
         run: npx --yes bun@1.4.5 run test
+      - name: Verify Gemini smoke harness with a mock provider
+        run: npx --yes bun@1.4.5 tests/qa/gemini-live-smoke.ts
       - name: Build
         run: npx --yes bun@1.4.5 run build
       - name: Test core flows in Chrome (synthetic workspace)
