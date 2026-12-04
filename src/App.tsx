@@ -14,7 +14,7 @@ import type {
   WorkspaceState,
 } from './types/standup';
 import { getDailyMetrics, getMissingMembers } from './utils/standupLogic';
-import { workspaceApi } from './services/workspaceApi';
+import { WorkspaceApiError, workspaceApi } from './services/workspaceApi';
 import {
   createGoogleMeetSpace,
   createGoogleTask,
@@ -33,7 +33,10 @@ import { TasksView } from './components/TasksView';
 import { ReportsView } from './components/ReportsView';
 import { StandupLiveView } from './components/StandupLiveView';
 import { AiCoachView } from './components/AiCoachView';
+import { FloatingAiAssistant } from './components/FloatingAiAssistant';
 import { RemindersTeamView } from './components/RemindersTeamView';
+import { useAiAssistantChat } from './hooks/useAiAssistantChat';
+import { useTheme } from './hooks/useTheme';
 import {
   ConfirmDialog,
   type ConfirmDialogState,
@@ -43,11 +46,13 @@ export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadRecoveryMode, setLoadRecoveryMode] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavSection>('standup');
   const [activeDivisionId, setActiveDivisionId] = useState<DivisionId>('engineering');
   const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_TODAY);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   // Google Workspace Auth & API states (in-memory token only)
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -76,10 +81,14 @@ export default function App() {
   const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setLoadRecoveryMode(false);
     try {
       const data = await workspaceApi.fetchWorkspace();
       setWorkspace(data);
     } catch (err) {
+      if (err instanceof WorkspaceApiError && err.recoveryMode) {
+        setLoadRecoveryMode(true);
+      }
       setLoadError(
         err instanceof Error ? err.message : 'Unable to load workspace data.'
       );
@@ -308,6 +317,8 @@ export default function App() {
     );
   }, [workspace, activeDivisionId]);
 
+  const aiChat = useAiAssistantChat(activeDivision);
+
   const todayMetrics = useMemo(() => {
     if (!workspace) {
       return {
@@ -371,13 +382,25 @@ export default function App() {
   if (loadError || !workspace || !activeDivision) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F6F5F0] p-6">
-        <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center">
+        <div
+          role="alert"
+          className={`w-full max-w-md rounded-2xl border bg-white p-6 text-center ${
+            loadRecoveryMode ? 'border-amber-300' : 'border-red-200'
+          }`}
+        >
           <h1 className="text-lg font-bold text-[#17211D]">
-            Could not load StandBoard
+            {loadRecoveryMode
+              ? 'Workspace Recovery Mode'
+              : 'Could not load StandBoard'}
           </h1>
           <p className="mt-2 text-sm text-[#5D6B65]">
             {loadError || 'Workspace state is unavailable.'}
           </p>
+          {loadRecoveryMode && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Your existing <code className="font-mono">.data/workspace.json</code> file was preserved untouched so no team data is lost.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => void loadWorkspaceData()}
@@ -405,14 +428,16 @@ export default function App() {
         onGoogleSignOut={() => void handleGoogleSignOut()}
         mobileOpen={mobileMenuOpen}
         onToggleMobile={setMobileMenuOpen}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+      <main className="min-w-0 flex-1 px-3.5 pt-4 pb-32 sm:px-6 sm:pt-5 lg:px-8 lg:pt-7 lg:pb-14">
         <div className="mx-auto max-w-[1220px]">
           {authError && (
             <div
               role="alert"
-              className="mb-5 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+              className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
             >
               <span>{authError}</span>
               <button
@@ -565,7 +590,9 @@ export default function App() {
             />
           )}
 
-          {activeNav === 'coach' && <AiCoachView division={activeDivision} />}
+          {activeNav === 'coach' && (
+            <AiCoachView division={activeDivision} chat={aiChat} />
+          )}
 
           {activeNav === 'reminders' && (
             <RemindersTeamView
@@ -599,6 +626,14 @@ export default function App() {
           )}
         </div>
       </main>
+
+      {activeNav !== 'coach' && (
+        <FloatingAiAssistant
+          division={activeDivision}
+          chat={aiChat}
+          onOpenFullPage={() => setActiveNav('coach')}
+        />
+      )}
 
       <ConfirmDialog
         dialog={confirmDialog}

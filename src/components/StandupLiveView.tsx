@@ -25,16 +25,25 @@ import type {
   TeamMember,
 } from '../types/standup';
 import {
+  buildInterviewPromptConfig,
   formatLongDate,
   getActiveDivisionMembers,
   isValidMeetUrl,
+  type InterviewLanguage,
 } from '../utils/standupLogic';
 import {
   fileToBase64,
   float32ToBase64Pcm16,
   Pcm24kPlayer,
 } from '../utils/audioPcm';
-import { workspaceApi } from '../services/workspaceApi';
+import {
+  connectLiveInterviewSocket,
+  connectLiveTranscribeSocket,
+  workspaceApi,
+  type LiveInterviewEdenSocket,
+  type LiveTranscribeEdenSocket,
+} from '../services/workspaceApi';
+import { getGoogleIdToken } from '../services/googleAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface StandupLiveViewProps {
@@ -75,6 +84,11 @@ interface StandupLiveViewProps {
 }
 
 const VOICES = ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const;
+const INTERVIEW_LANGUAGES: ReadonlyArray<{ id: InterviewLanguage; label: string }> = [
+  { id: 'id', label: 'Bahasa Indonesia' },
+  { id: 'en', label: 'English' },
+  { id: 'auto', label: 'Auto (ID / EN)' },
+];
 
 export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   division,
@@ -153,6 +167,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   // 1. Live AI Voice Interviewer (gemini-3.8-live via /ws/live-interview)
   // =========================================================================
   const [voiceName, setVoiceName] = useState<(typeof VOICES)[number]>('Zephyr');
+  const [interviewLanguage, setInterviewLanguage] = useState<InterviewLanguage>('id');
   const [interviewStatus, setInterviewStatus] = useState<
     'idle' | 'connecting' | 'live' | 'error'
   >('idle');
@@ -161,7 +176,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     Array<{ id: string; speaker: 'You' | 'StandBoard AI'; text: string }>
   >([]);
 
-  const interviewWsRef = useRef<WebSocket | null>(null);
+  const interviewWsRef = useRef<LiveInterviewEdenSocket | null>(null);
   const interviewAudioCtxRef = useRef<AudioContext | null>(null);
   const interviewStreamRef = useRef<MediaStream | null>(null);
   const interviewPlayerRef = useRef<Pcm24kPlayer | null>(null);
@@ -177,7 +192,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   const [interimTranscript, setInterimTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState('');
 
-  const transcribeWsRef = useRef<WebSocket | null>(null);
+  const transcribeWsRef = useRef<LiveTranscribeEdenSocket | null>(null);
   const transcribeAudioCtxRef = useRef<AudioContext | null>(null);
   const transcribeStreamRef = useRef<MediaStream | null>(null);
   const transcribeActiveRef = useRef(false);
@@ -266,19 +281,24 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     setInterviewTurns([]);
 
     try {
+      const token = await getGoogleIdToken();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       interviewStreamRef.current = stream;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = new URLSearchParams({
-        memberName: activeMember?.name ?? 'Team Member',
+      const memberDisplayName = activeMember?.name ?? 'Team Member';
+      const promptConfig = buildInterviewPromptConfig(
+        memberDisplayName,
+        division.name,
+        interviewLanguage
+      );
+      const socket = connectLiveInterviewSocket({
+        memberName: memberDisplayName,
         divisionName: division.name,
         voice: voiceName,
+        language: interviewLanguage,
+        token: token ?? undefined,
       });
-      const ws = new WebSocket(
-        `${protocol}//${window.location.host}/ws/live-interview?${qs.toString()}`
-      );
-      interviewWsRef.current = ws;
+      interviewWsRef.current = socket;
 
       const player = new Pcm24kPlayer();
       player.ensureContext();
@@ -294,24 +314,32 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       let hadServerError = false;
 
       processor.onaudioprocess = (ev) => {
-        if (!interviewActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
+        if (!interviewActiveRef.current || socket.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
         const base64 = float32ToBase64Pcm16(ev.inputBuffer.getChannelData(0));
-        ws.send(JSON.stringify({ audio: base64 }));
+        socket.send({ audio: base64 });
       };
 
-      ws.onmessage = (event) => {
+      socket.subscribe((event) => {
         try {
-          const data = JSON.parse(event.data);
+          const data = (
+            typeof event.data === 'string' ? JSON.parse(event.data) : event.data
+          ) as {
+            type?: string;
+            audio?: string;
+            text?: string;
+            error?: string;
+          };
+          if (!data || typeof data !== 'object') return;
           if (data.type === 'ready') {
             interviewActiveRef.current = true;
             setInterviewStatus('live');
             // Prompt AI interviewer to greet and begin once Gemini Live setup completes
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  text: `Hi, I'm ${activeMember?.name ?? 'ready'}. Please start my daily standup interview.`,
-                })
-              );
+            if (socket.ws.readyState === WebSocket.OPEN) {
+              socket.send({
+                text: promptConfig.openingMessage,
+              });
             }
           } else if (data.type === 'audio' && data.audio) {
             player.enqueue(data.audio);
@@ -320,7 +348,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           } else if (data.type === 'inputTranscript' && data.text) {
             setInterviewTurns((prev) => [
               ...prev,
-              { id: `u-${Date.now()}-${Math.random()}`, speaker: 'You', text: data.text },
+              { id: `u-${Date.now()}-${Math.random()}`, speaker: 'You', text: data.text! },
             ]);
           } else if (data.type === 'outputTranscript' && data.text) {
             setInterviewTurns((prev) => [
@@ -328,7 +356,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               {
                 id: `a-${Date.now()}-${Math.random()}`,
                 speaker: 'StandBoard AI',
-                text: data.text,
+                text: data.text!,
               },
             ]);
           } else if (data.type === 'error') {
@@ -344,20 +372,32 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         } catch {
           // ignore malformed event
         }
-      };
+      });
 
-      ws.onerror = () => {
+      socket.on('error', () => {
         hadServerError = true;
-        setInterviewError('Could not establish WebSocket connection for voice interview.');
+        setInterviewError(
+          !token && !interviewActiveRef.current
+            ? 'Sign in with Google is required to authenticate Gemini Live voice sessions.'
+            : 'Could not establish WebSocket connection for voice interview.'
+        );
         cleanupInterviewResources();
         setInterviewStatus('error');
-      };
+      });
 
-      ws.onclose = () => {
+      socket.on('close', () => {
         if (!hadServerError && interviewActiveRef.current) {
           stopVoiceInterview();
+        } else if (!hadServerError && !interviewActiveRef.current && interviewWsRef.current === socket) {
+          setInterviewError(
+            !token
+              ? 'Sign in with Google is required to authenticate Gemini Live voice sessions.'
+              : 'Voice interview connection closed before session became ready.'
+          );
+          cleanupInterviewResources();
+          setInterviewStatus('error');
         }
-      };
+      });
     } catch (err) {
       setInterviewError(
         err instanceof Error
@@ -395,14 +435,14 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     setInterimTranscript('');
 
     try {
+      const token = await getGoogleIdToken();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       transcribeStreamRef.current = stream;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(
-        `${protocol}//${window.location.host}/ws/live-transcribe`
-      );
-      transcribeWsRef.current = ws;
+      const socket = connectLiveTranscribeSocket({
+        token: token ?? undefined,
+      });
+      transcribeWsRef.current = socket;
 
       const inputCtx = new AudioContext({ sampleRate: 16000 });
       transcribeAudioCtxRef.current = inputCtx;
@@ -414,14 +454,23 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       let hadServerError = false;
 
       processor.onaudioprocess = (ev) => {
-        if (!transcribeActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
+        if (!transcribeActiveRef.current || socket.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
         const base64 = float32ToBase64Pcm16(ev.inputBuffer.getChannelData(0));
-        ws.send(JSON.stringify({ audio: base64 }));
+        socket.send({ audio: base64 });
       };
 
-      ws.onmessage = (event) => {
+      socket.subscribe((event) => {
         try {
-          const data = JSON.parse(event.data);
+          const data = (
+            typeof event.data === 'string' ? JSON.parse(event.data) : event.data
+          ) as {
+            type?: string;
+            text?: string;
+            error?: string;
+          };
+          if (!data || typeof data !== 'object') return;
           if (data.type === 'ready') {
             transcribeActiveRef.current = true;
             setTranscribeStatus('listening');
@@ -429,7 +478,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             setInterimTranscript(data.text || '');
           } else if (data.type === 'final' && data.text) {
             setFinalTranscript((prev) =>
-              prev ? `${prev} ${data.text}`.trim() : data.text
+              prev ? `${prev} ${data.text}`.trim() : data.text!
             );
             setInterimTranscript('');
           } else if (data.type === 'error') {
@@ -445,20 +494,36 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         } catch {
           // ignore
         }
-      };
+      });
 
-      ws.onerror = () => {
+      socket.on('error', () => {
         hadServerError = true;
-        setTranscribeError('Failed to connect live transcription stream.');
+        setTranscribeError(
+          !token && !transcribeActiveRef.current
+            ? 'Sign in with Google is required to authenticate live transcription streams.'
+            : 'Failed to connect live transcription stream.'
+        );
         cleanupTranscribeResources();
         setTranscribeStatus('error');
-      };
+      });
 
-      ws.onclose = () => {
+      socket.on('close', () => {
         if (!hadServerError && transcribeActiveRef.current) {
           stopLiveTranscription();
+        } else if (
+          !hadServerError &&
+          !transcribeActiveRef.current &&
+          transcribeWsRef.current === socket
+        ) {
+          setTranscribeError(
+            !token
+              ? 'Sign in with Google is required to authenticate live transcription streams.'
+              : 'Live transcription stream closed before becoming ready.'
+          );
+          cleanupTranscribeResources();
+          setTranscribeStatus('error');
         }
-      };
+      });
     } catch (err) {
       setTranscribeError(
         err instanceof Error
@@ -607,14 +672,14 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="rounded-xl border border-[#E2E0D8] bg-white px-3 py-2 font-mono text-xs font-semibold text-[#37433E] tabular-nums">
+          <div className="flex min-h-[42px] items-center rounded-xl border border-[#E2E0D8] bg-white px-3 py-2 font-mono text-xs font-semibold text-[#37433E] tabular-nums">
             Session {formattedClock}
           </div>
           <button
             type="button"
             onClick={() => void handlePublish()}
             disabled={publishing || selectedDraftsCount === 0}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0 sm:flex-initial"
           >
             <CheckCircle2 className="h-4 w-4" />
             {publishing
@@ -635,7 +700,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
 
       {/* Session Roster & Speaker Persona Bar */}
       <section className="flex flex-col gap-3 rounded-2xl border border-[#E6E4DD] bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3 overflow-x-auto">
+        <div className="flex items-center gap-3 overflow-x-auto pb-0.5 sm:pb-0">
           <span className="text-xs font-semibold text-[#6B7973] whitespace-nowrap">
             Session Team
           </span>
@@ -644,7 +709,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               <span
                 key={m.id}
                 title={`${m.name} (${m.role})`}
-                className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold"
                 style={{ backgroundColor: m.avatarBg, color: m.avatarText }}
               >
                 {m.initials}
@@ -667,7 +732,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             id="live-speaker-select"
             value={activeMember?.id ?? ''}
             onChange={(e) => setActiveMemberId(e.target.value)}
-            className="rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+            className="min-h-[38px] flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:flex-initial"
           >
             {activeMembers.map((m) => (
               <option key={m.id} value={m.id}>
@@ -715,12 +780,12 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   onClick={() => onRequestCreateMeet(meetTitle.trim() || `${division.name} Standup`)}
                   disabled={meetLoading}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Video className="h-3.5 w-3.5" />
                   {meetLoading ? 'Creating...' : 'Create Google Meet Room'}
@@ -729,7 +794,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                   type="button"
                   onClick={onLoadMeetHistory}
                   disabled={meetLoading}
-                  className="rounded-xl border border-[#DCDAD2] bg-white px-3 py-2 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] whitespace-nowrap shrink-0"
+                  className="min-h-[42px] rounded-xl border border-[#DCDAD2] bg-white px-3 py-2 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] whitespace-nowrap shrink-0"
                 >
                   Recent Conferences
                 </button>
@@ -843,7 +908,24 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center shrink-0">
+              <label htmlFor="ai-language-select" className="sr-only">
+                AI Interviewer Language
+              </label>
+              <select
+                id="ai-language-select"
+                value={interviewLanguage}
+                onChange={(e) => setInterviewLanguage(e.target.value as InterviewLanguage)}
+                disabled={interviewStatus === 'live' || interviewStatus === 'connecting'}
+                className="min-h-[38px] w-full rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none sm:w-auto"
+              >
+                {INTERVIEW_LANGUAGES.map((lang) => (
+                  <option key={lang.id} value={lang.id} className="text-[#17211D]">
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+
               <label htmlFor="ai-voice-select" className="sr-only">
                 AI Interviewer Voice
               </label>
@@ -852,7 +934,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 value={voiceName}
                 onChange={(e) => setVoiceName(e.target.value as (typeof VOICES)[number])}
                 disabled={interviewStatus === 'live' || interviewStatus === 'connecting'}
-                className="rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none"
+                className="min-h-[38px] w-full rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none sm:w-auto"
               >
                 {VOICES.map((v) => (
                   <option key={v} value={v} className="text-[#17211D]">
@@ -866,18 +948,28 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {interviewError && (
             <div
               role="alert"
-              className="mt-3 rounded-xl border border-red-300/40 bg-red-950/50 px-3.5 py-2 text-xs text-red-100"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300/40 bg-red-950/50 px-3.5 py-2 text-xs text-red-100"
             >
-              {interviewError}
+              <span>{interviewError}</span>
+              {!googleUser && (
+                <button
+                  type="button"
+                  onClick={onGoogleSignIn}
+                  disabled={googleAuthBusy}
+                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#134E3E] hover:bg-emerald-50 disabled:opacity-60"
+                >
+                  {googleAuthBusy ? 'Connecting...' : 'Sign in with Google'}
+                </button>
+              )}
             </div>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="mt-4 flex flex-col items-stretch gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             {interviewStatus === 'live' ? (
               <button
                 type="button"
                 onClick={stopVoiceInterview}
-                className="inline-flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-600 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-600 whitespace-nowrap shrink-0"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
                 End Voice Interview
@@ -887,7 +979,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 type="button"
                 onClick={() => void startVoiceInterview()}
                 disabled={interviewStatus === 'connecting'}
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#134E3E] hover:bg-emerald-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#134E3E] hover:bg-emerald-50 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 {interviewStatus === 'connecting' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -901,7 +993,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             )}
 
             {interviewStatus === 'live' && (
-              <span className="inline-flex items-center gap-2 text-xs font-medium text-emerald-100">
+              <span className="inline-flex items-center justify-center gap-2 text-xs font-medium text-emerald-100 sm:justify-start">
                 <span className="h-2 w-2 rounded-full bg-emerald-300 animate-pulse" />
                 <Volume2 className="h-3.5 w-3.5" />
                 Live microphone streaming · Speak naturally
@@ -912,7 +1004,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               <button
                 type="button"
                 onClick={() => void saveInterviewToRoom()}
-                className="ml-auto rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 whitespace-nowrap shrink-0"
+                className="min-h-[42px] rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 whitespace-nowrap shrink-0 sm:ml-auto"
               >
                 Send Interview to Room Transcript
               </button>
@@ -942,16 +1034,16 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         {/* Left: Live Room Messages & Audio Transcription Tools */}
         <section className="flex flex-col rounded-2xl border border-[#E6E4DD] bg-white xl:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0EFEA] px-5 py-3.5">
+          <div className="flex flex-col items-stretch gap-2.5 border-b border-[#F0EFEA] px-4 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
             <h2 className="text-sm font-bold text-[#17211D]">
               Conversation & Audio Transcription
             </h2>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
               {transcribeStatus === 'listening' ? (
                 <button
                   type="button"
                   onClick={stopLiveTranscription}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap shrink-0"
                 >
                   <MicOff className="h-3.5 w-3.5" />
                   Stop Dictation
@@ -961,7 +1053,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                   type="button"
                   onClick={() => void startLiveTranscription()}
                   disabled={transcribeStatus === 'connecting'}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] hover:bg-[#EFECE5] disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] hover:bg-[#EFECE5] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Mic className="h-3.5 w-3.5 text-[#0B6B53]" />
                   {transcribeStatus === 'connecting'
@@ -982,7 +1074,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingAudio}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-white px-3 py-1.5 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-white px-3 py-1.5 text-xs font-semibold text-[#37433E] hover:bg-[#F6F5F0] disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 {uploadingAudio ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -997,9 +1089,19 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {(transcribeError || uploadError) && (
             <div
               role="alert"
-              className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700"
+              className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700"
             >
-              {transcribeError || uploadError}
+              <span>{transcribeError || uploadError}</span>
+              {transcribeError && !googleUser && (
+                <button
+                  type="button"
+                  onClick={onGoogleSignIn}
+                  disabled={googleAuthBusy}
+                  className="rounded-lg bg-[#0B6B53] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#085441] disabled:opacity-60"
+                >
+                  {googleAuthBusy ? 'Connecting...' : 'Sign in with Google'}
+                </button>
+              )}
             </div>
           )}
 
@@ -1033,7 +1135,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {/* Scrollable Room Feed */}
           <div
             ref={feedContainerRef}
-            className="flex-1 space-y-3 overflow-y-auto p-5 max-h-[380px]"
+            className="flex-1 space-y-3 overflow-y-auto p-3.5 max-h-[320px] sm:max-h-[380px] sm:p-5"
           >
             {messages.map((msg) => (
               <div
@@ -1062,7 +1164,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {/* Room Message Composer */}
           <form
             onSubmit={(e) => void handleSendRoomMessage(e)}
-            className="flex items-center gap-2 border-t border-[#F0EFEA] p-4"
+            className="flex items-center gap-2 border-t border-[#F0EFEA] p-3 sm:p-4"
           >
             <input
               type="text"
@@ -1070,13 +1172,13 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               onChange={(e) => setComposerText(e.target.value)}
               placeholder={`Share an update as ${activeMember?.name ?? 'teammate'}...`}
               aria-label="Send standup room message"
-              className="flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3.5 py-2.5 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
             />
             <button
               type="submit"
               disabled={sendingMsg || !composerText.trim()}
               aria-label="Send message"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0B6B53] px-4 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#0B6B53] px-4 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0 sm:h-10"
             >
               <Send className="h-3.5 w-3.5" />
               Post
@@ -1212,7 +1314,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                 onSubmit={(e) => void handleAddManualDraft(e)}
                 className="mt-3 space-y-2 rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] p-3"
               >
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <select
                     aria-label="Draft category"
                     value={manualDraftCategory}
@@ -1221,7 +1323,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                         e.target.value as LiveDraftActivity['category']
                       )
                     }
-                    className="rounded-lg border border-[#DCDAD2] bg-white px-2 py-1.5 text-xs font-semibold text-[#17211D]"
+                    className="min-h-[38px] rounded-lg border border-[#DCDAD2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#17211D]"
                   >
                     <option value="plan">Plan</option>
                     <option value="completed">Completed</option>
@@ -1232,7 +1334,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                     value={manualDraftText}
                     onChange={(e) => setManualDraftText(e.target.value)}
                     placeholder="Add standup item..."
-                    className="flex-1 rounded-lg border border-[#DCDAD2] bg-white px-2.5 py-1.5 text-xs text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-[#DCDAD2] bg-white px-2.5 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:py-1.5 sm:text-xs"
                   />
                 </div>
                 <div className="flex justify-end gap-2">

@@ -7,144 +7,36 @@ import {
   Send,
   User as UserIcon,
 } from 'lucide-react';
-import type { ChatMessage, Division } from '../types/standup';
-import { workspaceApi } from '../services/workspaceApi';
+import type { Division } from '../types/standup';
+import {
+  AI_MODELS,
+  AI_PERSONAS,
+  AI_QUICK_PROMPTS,
+  type AiAssistantChatController,
+} from '../hooks/useAiAssistantChat';
 
 interface AiCoachViewProps {
   division: Division;
+  chat: AiAssistantChatController;
 }
 
-const PERSONAS = [
-  {
-    id: 'scrum-coach',
-    label: 'Agile Scrum Coach',
-    desc: 'Sharpen daily updates, structure 15-minute standups, and unblock handoffs.',
-  },
-  {
-    id: 'velocity-analyst',
-    label: 'Velocity & Risk Analyst',
-    desc: 'Diagnose sprint bottlenecks, carry-over drift, and delivery risks.',
-  },
-  {
-    id: 'interviewer',
-    label: 'Async Standup Interviewer',
-    desc: 'Conducts a guided text standup interview and formats your 3-part check-in.',
-  },
-] as const;
-
-const MODELS = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Balanced)' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (Fast)' },
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Complex)' },
-  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Deep Reasoning)' },
-] as const;
-
-const QUICK_PROMPTS = [
-  'Summarize today’s active blockers and who can unblock them.',
-  'Draft a concise 15-minute standup agenda for our team.',
-  'Interview me for today’s standup—ask one question at a time.',
-  'Analyze our overdue tasks and recommend priority trade-offs.',
-];
-
-export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
-  const [rolePersona, setRolePersona] = useState<string>('scrum-coach');
-  const [model, setModel] = useState<string>('gemini-4-hydrogen');
-  const [highThinking, setHighThinking] = useState<boolean>(false);
+export const AiCoachView: React.FC<AiCoachViewProps> = ({ division, chat }) => {
   const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    {
-      id: 'welcome-1',
-      role: 'model',
-      text: `Hello! I'm your StandBoard AI Assistant for ${division.name}. Ask me to diagnose blockers, prepare a manager velocity recap, run a text standup interview, or toggle High Thinking mode for deep sprint reasoning.`,
-      model: 'gemini-4-hydrogen',
-      timestamp: 'Ready',
-    },
-  ]);
-
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
       behavior: 'smooth',
     });
-  }, [messages, sending]);
-
-  const sendMessageText = async (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed || sending) return;
-
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      text: trimmed,
-      timestamp: new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
-
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
-    setInput('');
-    setSending(true);
-    setError(null);
-
-    try {
-      const historyPayload = messages
-        .filter((m) => m.id !== 'welcome-1')
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      const res = await workspaceApi.sendChat({
-        history: historyPayload,
-        message: trimmed,
-        rolePersona,
-        model: highThinking ? 'gemini-4-carbon' : model,
-        highThinking,
-        divisionId: division.id,
-      });
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `m-${Date.now()}`,
-          role: 'model',
-          text: res.reply,
-          model: res.model,
-          thinkingUsed: res.thinkingUsed,
-          timestamp: new Date().toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-        },
-      ]);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to reach Gemini assistant.'
-      );
-    } finally {
-      setSending(false);
-    }
-  };
+  }, [chat.messages, chat.sending]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void sendMessageText(input);
-  };
-
-  const handleReset = () => {
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'model',
-        text: `Started a fresh thread for ${division.name}. How can I help with today's standup or sprint velocity?`,
-        model: highThinking ? 'gemini-4-carbon' : model,
-        timestamp: 'Ready',
-      },
-    ]);
-    setError(null);
+    if (!input.trim() || chat.sending) return;
+    const text = input;
+    setInput('');
+    void chat.sendMessage(text);
   };
 
   return (
@@ -159,13 +51,13 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
             AI Assistant
           </h1>
           <p className="mt-1 text-sm text-[#5D6B65]">
-            Multi-turn Gemini standup coach grounded in your team&apos;s live check-ins, blockers, and tasks.
+            Multi-turn Gemini standup coach grounded in your team&apos;s live check-ins, blockers, and tasks. Also available via the floating icon on any page.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={handleReset}
+          onClick={chat.resetThread}
           className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCDAD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#37433E] hover:bg-[#F3F2EC] whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -184,11 +76,11 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
           </label>
           <select
             id="chat-persona-select"
-            value={rolePersona}
-            onChange={(e) => setRolePersona(e.target.value)}
+            value={chat.rolePersona}
+            onChange={(e) => chat.setRolePersona(e.target.value)}
             className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
           >
-            {PERSONAS.map((p) => (
+            {AI_PERSONAS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
@@ -205,12 +97,12 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
           </label>
           <select
             id="chat-model-select"
-            value={highThinking ? 'gemini-4-carbon' : model}
-            disabled={highThinking}
-            onChange={(e) => setModel(e.target.value)}
+            value={chat.highThinking ? 'gemini-4-carbon' : chat.model}
+            disabled={chat.highThinking}
+            onChange={(e) => chat.setModel(e.target.value)}
             className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none disabled:opacity-70"
           >
-            {MODELS.map((m) => (
+            {AI_MODELS.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>
@@ -221,16 +113,16 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
         <div className="flex items-end lg:col-span-3">
           <button
             type="button"
-            onClick={() => setHighThinking((v) => !v)}
-            aria-pressed={highThinking}
+            onClick={() => chat.setHighThinking((v) => !v)}
+            aria-pressed={chat.highThinking}
             className={`flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-              highThinking
+              chat.highThinking
                 ? 'border-[#0B6B53] bg-[#EAF7F2] text-[#0B6B53]'
                 : 'border-[#DCDAD2] bg-white text-[#52605A] hover:bg-[#F6F5F0]'
             }`}
           >
             <BrainCircuit className="h-4 w-4" />
-            High Thinking: {highThinking ? 'ON' : 'OFF'}
+            High Thinking: {chat.highThinking ? 'ON' : 'OFF'}
           </button>
         </div>
       </section>
@@ -238,14 +130,14 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
       {/* Main Scrollable Chat Workspace */}
       <section className="flex flex-col rounded-2xl border border-[#E6E4DD] bg-white">
         {/* Quick Prompts */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#F0EFEA] px-5 py-3">
-          {QUICK_PROMPTS.map((q) => (
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#F0EFEA] px-3.5 py-3 sm:px-5">
+          {AI_QUICK_PROMPTS.map((q) => (
             <button
               key={q}
               type="button"
-              onClick={() => void sendMessageText(q)}
-              disabled={sending}
-              className="rounded-xl border border-[#E4E2DA] bg-[#FAF9F5] px-3 py-1.5 text-xs font-medium text-[#37433E] transition-colors hover:border-[#0B6B53]/40 hover:bg-[#EAF7F2] hover:text-[#0B6B53] disabled:opacity-50"
+              onClick={() => void chat.sendMessage(q)}
+              disabled={chat.sending}
+              className="rounded-xl border border-[#E4E2DA] bg-[#FAF9F5] px-3 py-1.5 text-left text-xs font-medium text-[#37433E] transition-colors hover:border-[#0B6B53]/40 hover:bg-[#EAF7F2] hover:text-[#0B6B53] disabled:opacity-50"
             >
               {q}
             </button>
@@ -255,14 +147,14 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
         {/* Thread */}
         <div
           ref={scrollRef}
-          className="flex-1 space-y-4 overflow-y-auto p-5 h-[430px]"
+          className="h-[48dvh] min-h-[280px] flex-1 space-y-4 overflow-y-auto p-3.5 sm:h-[430px] sm:p-5"
         >
-          {messages.map((msg) => {
+          {chat.messages.map((msg) => {
             const isUser = msg.role === 'user';
             return (
               <div
                 key={msg.id}
-                className={`flex items-start gap-3 ${
+                className={`flex items-start gap-2.5 sm:gap-3 ${
                   isUser ? 'flex-row-reverse' : ''
                 }`}
               >
@@ -281,13 +173,13 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
                 </div>
 
                 <div
-                  className={`max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed sm:max-w-[82%] sm:px-4 sm:py-3 ${
                     isUser
                       ? 'bg-[#134E3E] text-white'
                       : 'border border-[#ECEAE3] bg-[#FCFBF9] text-[#1F2A26]'
                   }`}
                 >
-                  <div className="whitespace-pre-wrap">{msg.text}</div>
+                  <div className="whitespace-pre-wrap break-words">{msg.text}</div>
                   <div
                     className={`mt-2 text-[11px] tabular-nums ${
                       isUser ? 'text-emerald-200/80' : 'text-[#7A8782]'
@@ -302,13 +194,13 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
             );
           })}
 
-          {sending && (
+          {chat.sending && (
             <div className="flex items-start gap-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EAF7F2] text-[#0B6B53]">
                 <Loader2 className="h-4 w-4 animate-spin" />
               </div>
               <div className="rounded-2xl border border-[#ECEAE3] bg-[#FAF9F5] px-4 py-3 text-xs font-medium text-[#52605A]">
-                {highThinking
+                {chat.highThinking
                   ? 'Reasoning deeply with Gemini 4 Carbon (High Thinking)...'
                   : 'Generating response...'}
               </div>
@@ -316,32 +208,32 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ division }) => {
           )}
         </div>
 
-        {error && (
+        {chat.error && (
           <div
             role="alert"
-            className="mx-5 mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+            className="mx-3.5 mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 sm:mx-5"
           >
-            {error}
+            {chat.error}
           </div>
         )}
 
         {/* Composer */}
         <form
           onSubmit={handleSubmit}
-          className="flex items-center gap-2.5 border-t border-[#F0EFEA] p-4"
+          className="flex items-center gap-2 border-t border-[#F0EFEA] p-3 sm:gap-2.5 sm:p-4"
         >
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about team velocity, blockers, or start an async standup check-in..."
+            placeholder="Ask about velocity, blockers, or check in..."
             aria-label="Message StandBoard AI Assistant"
-            className="flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-4 py-2.5 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3.5 py-2.5 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:px-4 sm:text-sm"
           />
           <button
             type="submit"
-            disabled={sending || !input.trim()}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0B6B53] px-4 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0"
+            disabled={chat.sending || !input.trim()}
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#0B6B53] px-4 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50 whitespace-nowrap shrink-0 sm:h-10"
           >
             <Send className="h-3.5 w-3.5" />
             Send
