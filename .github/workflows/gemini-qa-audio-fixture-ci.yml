@@ -1,0 +1,21 @@
+name: Verify Gemini QA audio fixture without provider
+on:
+  push:
+    branches: [ci/dot-gemini-qa-audio-fixture]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 'a9fd1b040dedd8a5775ada49730096ea041a3897'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Create and verify synthetic speech at the exact PR head
+        shell: bash
+        run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
