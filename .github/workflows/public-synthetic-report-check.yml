@@ -1,0 +1,23 @@
+name: Offline verifier for the public synthetic Gemini report
+on:
+  push:
+    branches: [test/dot-public-synthetic-gemini-report-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b00156619b016a75d8bcd509a2bf522c97a82056
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Generate actual synthetic PCM from shared EN and ID manifest
+        run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
+      - name: Verify synthetic report scope, allowlist and redaction
+        run: node --test tests/qa/copilot-transcript-judge.test.mjs
