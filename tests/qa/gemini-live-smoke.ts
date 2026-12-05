@@ -15,7 +15,12 @@ const utterance = live
 if (!utterance.length || utterance.length > 320_000 || utterance.length % 2 !== 0) {
   throw new Error('QA fixture must be nonempty 16-bit PCM bounded to 10 seconds.');
 }
-const service = createGeminiService();
+const protocolCounts = {
+  sdk_audio: 0, sdk_eof: 0, sdk_interim: 0, sdk_final: 0, sdk_other: 0,
+};
+const service = createGeminiService({
+  observeTranscription(event) { protocolCounts[event] = Math.min(999, protocolCounts[event] + 1); },
+});
 const token = randomUUID();
 let mockInterrupted = false;
 let mockSuppressFinal = false;
@@ -76,7 +81,8 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
     await new Promise<void>((pass, fail) => {
       const alarm = setTimeout(() => {
         const detail = kind === 'transcribe'
-          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents})`
+          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents})` +
+            (live ? ` (sdkAudio=${protocolCounts.sdk_audio}, sdkEof=${protocolCounts.sdk_eof}, sdkInterim=${protocolCounts.sdk_interim}, sdkFinal=${protocolCounts.sdk_final}, sdkOther=${protocolCounts.sdk_other})` : '')
           : '';
         fail(new Error(kind + ' exceeded the smoke-test deadline' + detail + '.'));
       }, live ? 38_000 : 4_000);
