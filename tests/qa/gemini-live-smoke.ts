@@ -5,9 +5,15 @@ import { createStandBoardApp, getLiveSessionTracker } from '../../src/server/app
 import { createGeminiService } from '../../src/server/geminiService';
 import { createMemoryWorkspaceStore } from '../../src/server/store';
 import { CHUNK_BYTES, CHUNK_MS, validateSpeechFixture } from './synthetic-speech.mjs';
-import { createFinalTranscriptMatcher } from './synthetic-transcript-match.mjs';
+import { scoreSyntheticTranscript } from './synthetic-transcript-match.mjs';
+import { COMPARISON, createCopilotJudge, judgeConfig, verifyJudgeInstalled } from './copilot-transcript-judge.mjs';
 
 const live = process.argv.includes('--live');
+const config = live ? judgeConfig(process.env) : null;
+if (live && (!config || !verifyJudgeInstalled(config))) {
+  throw new Error('NOT_EVALUATED: Copilot Free attestation, scoped token and pinned SDK are required before live QA.');
+}
+const liveJudge = createCopilotJudge(config);
 if (live && !process.env.GEMINI_API_KEY?.trim()) {
   throw new Error('GEMINI_API_KEY is missing from environment gemini-live-qa.');
 }
@@ -93,7 +99,10 @@ async function session(kind: Scenario) {
   const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/ws/' + path + '?' + params);
   sockets.add(ws);
   let ready = false, audio = false, turnDone = false;
-  const matcher = createFinalTranscriptMatcher(locale ?? 'en');
+  let finalText = '', overflow = false, compareStarted = false;
+  const judgeAbort = new AbortController();
+  const compare = live ? liveJudge : createCopilotJudge({}, (_config, { locale, sample }) =>
+    scoreSyntheticTranscript(sample, locale).accepted ? COMPARISON.MATCH : COMPARISON.MISMATCH);
   let audioChunks = 0, inputEnded = false, interimEvents = 0, finalEvents = 0;
   const closeCountBefore = mockCloseCount;
   try {
@@ -101,24 +110,32 @@ async function session(kind: Scenario) {
       let finalQuietTimer: ReturnType<typeof setTimeout> | undefined;
       const alarm = setTimeout(() => {
         clearTimeout(finalQuietTimer);
+        judgeAbort.abort();
         const detail = locale
-          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents}, similarity=${matcher.status(inputEnded).percent}%)` +
+          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents}, finalLength=${finalText.length})` +
             (live ? ` (sdkAudio=${protocolCounts.sdk_audio}, sdkEof=${protocolCounts.sdk_eof}, sdkInterim=${protocolCounts.sdk_interim}, sdkFinal=${protocolCounts.sdk_final}, sdkOther=${protocolCounts.sdk_other})` : '')
           : '';
-        fail(new Error(kind + ' exceeded the smoke-test deadline' + detail + '.'));
+        fail(new Error(kind + (locale ? ': NOT_EVALUATED' : '') + ' exceeded the smoke-test deadline' + detail + '.'));
       }, live ? 38_000 : 4_000);
       const releaseTimers = () => {
         clearTimeout(alarm);
         clearTimeout(finalQuietTimer);
+        judgeAbort.abort();
       };
       const done = () => { releaseTimers(); pass(); };
       const finishTranscription = () => {
         clearTimeout(finalQuietTimer);
-        if (!inputEnded || !finalEvents) return;
-        // The model can emit multiple finalized segments. Do not resolve on a
-        // matching prefix; wait briefly for late finals after the input ends.
+        if (!locale || !inputEnded || !finalEvents || compareStarted) return;
+        // Do not classify a still-changing prefix. Late text while the single
+        // advisory request is in-flight invalidates it; there is no retry.
         finalQuietTimer = setTimeout(() => {
-          if (matcher.status(inputEnded).accepted) done();
+          if (overflow || !finalText.trim()) { stop('NOT_EVALUATED: no bounded final text.'); return; }
+          compareStarted = true;
+          void compare({ locale, sample: finalText, signal: judgeAbort.signal }).then(result => {
+            if (judgeAbort.signal.aborted) return;
+            if (result === COMPARISON.MATCH) done();
+            else stop(result === COMPARISON.MISMATCH ? 'MISMATCH' : 'NOT_EVALUATED: Copilot unavailable or invalid verdict.');
+          }).catch(() => stop('NOT_EVALUATED: verifier unavailable.'));
         }, FINAL_QUIET_MS);
       };
       const stop = (message: string) => { releaseTimers(); fail(new Error(kind + ': ' + message)); };
@@ -167,7 +184,13 @@ async function session(kind: Scenario) {
           interimEvents++;
         } else if (ready && locale && m.type === 'final' && typeof m.text === 'string') {
           finalEvents++;
-          matcher.acceptEvent(m.type, m.text);
+          if (compareStarted) { stop('NOT_EVALUATED: final text changed during comparison.'); return; }
+          const segment = m.text.trim();
+          if (segment && !overflow) {
+            const updated = finalText ? finalText + ' ' + segment : segment;
+            if (updated.length > 600) { overflow = true; finalText = ''; }
+            else finalText = updated;
+          }
           finishTranscription();
         }
         if (kind === 'interview' && audio && turnDone) done();
@@ -182,8 +205,7 @@ async function session(kind: Scenario) {
       throw new Error(kind + ': expected exactly one close of the mock provider session.');
     }
   }
-  const score = locale ? ', similarity=' + matcher.status(inputEnded).percent + '%' : '';
-  console.log('PASS ' + kind + ' (' + (live ? 'live provider' : 'mock provider') + score + ')');
+  console.log('PASS ' + kind + ' (' + (live ? 'live provider' : 'mock provider') + ')');
 }
 
 try {
@@ -213,7 +235,7 @@ try {
     try {
       await session('transcribe-id');
     } catch (error) {
-      if (!(error instanceof Error) || !/eof=true, interim=1, final=3, similarity=\d+%/.test(error.message)) throw error;
+      if (!(error instanceof Error) || error.message !== 'transcribe-id: MISMATCH') throw error;
       rejectedExtraFinal = true;
     }
     if (!rejectedExtraFinal) throw new Error('Matching prefix followed by an extra final incorrectly passed.');

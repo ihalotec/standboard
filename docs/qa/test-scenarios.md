@@ -27,13 +27,28 @@ separate English and Indonesian generated-speech transcription, and a fresh inte
 connection reaching readiness. Each stage is attempted independently even when another
 stage fails, but any failure leaves the run failed. It verifies local cleanup, not provider-side
 cancellation or reconnect continuity for a transcription stream. Both locales require
-finalized text, explicit EOF and at least 90% normalized whole-utterance similarity.
+finalized text, explicit EOF and a Copilot semantic MATCH. The old edit similarity is
+used only by deterministic mocks in ordinary CI; it is not a fallback or pass signal for live QA.
 A short quiet window after the last final allows late finalized segments to count; it
-is not a provider completion acknowledgment. Timeout logs include only counters and
-scores, not transcript text. No retries, real participant data, transcript/audio artifacts,
+is not a provider completion acknowledgment. A final that arrives during the judge turn
+invalidates that verdict. Timeout logs include only counters/lengths and fixed status codes,
+not transcripts, prompts, or raw Copilot responses. No retries, real participant data, transcript/audio artifacts,
 OAuth, or deployment. The normal CI uses a mock provider without this environment
 or secret, rejects interim-only, trailing-final and interrupted-turn false positives,
 and checks exactly-once provider close.
+
+Live QA also requires a fine-grained PAT in the same protected environment as
+`COPILOT_GITHUB_TOKEN` with only **Copilot Requests**, no repository permissions.
+Verify Copilot Free and a $0 optional paid-usage budget where billing settings offer it.
+The operator must confirm the account is Copilot Free with no paid overage and intentionally
+enable the manual checkbox (off by default); the token prefix is not proof of scope, and CI cannot verify the account or enforce billing.
+Do not opt in unless those conditions are independently verified. Missing attestation,
+credentials, unavailable quota, non-enum/empty result or timeout is **NOT_EVALUATED**, a
+non-success, not a transcript mismatch. A credential-free, network-disabled native runtime startup/stop check must pass before Gemini starts. The isolated GitHub Copilot runtime uses Auto
+with no fixed model; it receives only the synthetic reference and final sample in an
+ephemeral folder via stdin. No tools, hooks, skills, MCP, repository context or export.
+At most one application prompt per locale (two across the run); vendor-side behavior,
+retention and internal retry/billing are governed by GitHub, not the harness.
 
 The RFC #8 multi-user conference is not covered by this workflow. Its next staging
 scenario is three opt-in clients in the same private media room, one moderator, speaker
