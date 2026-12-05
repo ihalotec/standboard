@@ -33,6 +33,8 @@ const token = randomUUID();
 let mockInterrupted = false;
 let mockSuppressFinal = false;
 let mockLocale: Locale = 'en';
+let mockExtraFinal = false;
+const FINAL_QUIET_MS = 600;
 let mockCloseCount = 0;
 const app = createStandBoardApp({
   store: createMemoryWorkspaceStore(),
@@ -63,6 +65,9 @@ const app = createStandBoardApp({
           if (audioStreamEnd && audioSeen && !mockSuppressFinal) {
             audioSeen = false;
             for (const segment of mockText) callbacks.onFinal(segment);
+            if (mockExtraFinal) {
+              setTimeout(() => callbacks.onFinal('This extra sentence was not spoken.'), 100);
+            }
           }
         },
         close() { mockCloseCount++; },
@@ -93,18 +98,30 @@ async function session(kind: Scenario) {
   const closeCountBefore = mockCloseCount;
   try {
     await new Promise<void>((pass, fail) => {
+      let finalQuietTimer: ReturnType<typeof setTimeout> | undefined;
       const alarm = setTimeout(() => {
+        clearTimeout(finalQuietTimer);
         const detail = locale
           ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents}, similarity=${matcher.status(inputEnded).percent}%)` +
             (live ? ` (sdkAudio=${protocolCounts.sdk_audio}, sdkEof=${protocolCounts.sdk_eof}, sdkInterim=${protocolCounts.sdk_interim}, sdkFinal=${protocolCounts.sdk_final}, sdkOther=${protocolCounts.sdk_other})` : '')
           : '';
         fail(new Error(kind + ' exceeded the smoke-test deadline' + detail + '.'));
       }, live ? 38_000 : 4_000);
-      const done = () => { clearTimeout(alarm); pass(); };
-      const finishTranscription = () => {
-        if (matcher.status(inputEnded).accepted) done();
+      const releaseTimers = () => {
+        clearTimeout(alarm);
+        clearTimeout(finalQuietTimer);
       };
-      const stop = (message: string) => { clearTimeout(alarm); fail(new Error(kind + ': ' + message)); };
+      const done = () => { releaseTimers(); pass(); };
+      const finishTranscription = () => {
+        clearTimeout(finalQuietTimer);
+        if (!inputEnded || !finalEvents) return;
+        // The model can emit multiple finalized segments. Do not resolve on a
+        // matching prefix; wait briefly for late finals after the input ends.
+        finalQuietTimer = setTimeout(() => {
+          if (matcher.status(inputEnded).accepted) done();
+        }, FINAL_QUIET_MS);
+      };
+      const stop = (message: string) => { releaseTimers(); fail(new Error(kind + ': ' + message)); };
       ws.addEventListener('error', () => stop('loopback WebSocket transport error.'));
       ws.addEventListener('close', () => stop('closed before required events.'));
       ws.addEventListener('message', e => {
@@ -190,6 +207,17 @@ try {
     }
     if (!rejectedWithoutFinal) throw new Error('Interim-only transcription incorrectly passed.');
     console.log('PASS interim-only transcription rejected (mock provider)');
+    mockSuppressFinal = false;
+    mockExtraFinal = true;
+    let rejectedExtraFinal = false;
+    try {
+      await session('transcribe-id');
+    } catch (error) {
+      if (!(error instanceof Error) || !/eof=true, interim=1, final=3, similarity=\d+%/.test(error.message)) throw error;
+      rejectedExtraFinal = true;
+    }
+    if (!rejectedExtraFinal) throw new Error('Matching prefix followed by an extra final incorrectly passed.');
+    console.log('PASS matching prefix with extra final rejected (mock provider)');
     mockInterrupted = true;
     let rejectedAsInterrupted = false;
     try {
