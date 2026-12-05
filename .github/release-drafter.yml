@@ -1,0 +1,10 @@
+name-template: 'v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+change-template: '- $TITLE (#$NUMBER)'
+change-title-escapes: '\<*_&#@`'
+template: |
+  ## Changes
+
+  $CHANGES
+
+  Review these notes before publishing.
