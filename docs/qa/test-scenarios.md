@@ -32,8 +32,9 @@ used only by deterministic mocks in ordinary CI; it is not a fallback or pass si
 A short quiet window after the last final allows late finalized segments to count; it
 is not a provider completion acknowledgment. A final that arrives during the judge turn
 invalidates that verdict. Timeout logs include only counters/lengths and fixed status codes,
-not transcripts, prompts, or raw Copilot responses. No retries, real participant data, transcript/audio artifacts,
-OAuth, or deployment. The normal CI uses a mock provider without this environment
+not transcripts, prompts, or raw Copilot responses. No retries, real participant data, audio artifacts, OAuth, or deployment.
+The default run publishes no transcripts; only the explicit synthetic-only
+option below can publish its allowlisted evidence. The normal CI uses a mock provider without this environment
 or secret, rejects interim-only, trailing-final and interrupted-turn false positives,
 and checks exactly-once provider close.
 
@@ -43,7 +44,7 @@ Verify Copilot Free and a $0 optional paid-usage budget where billing settings o
 The operator must confirm the account is Copilot Free with no paid overage and intentionally
 enable the manual checkbox (off by default); the token prefix is not proof of scope, and CI cannot verify the account or enforce billing.
 Do not opt in unless those conditions are independently verified. Missing attestation,
-credentials, unavailable quota, non-enum/empty result or timeout is **NOT_EVALUATED**, a
+credentials, unavailable quota, invalid/empty response or timeout is **NOT_EVALUATED**, a
 non-success, not a transcript mismatch. A credential-free, network-disabled native runtime startup/stop check must pass before Gemini starts. The isolated GitHub Copilot runtime uses Auto
 with no fixed model; it receives only the synthetic reference and final sample in an
 ephemeral folder via stdin. No tools, hooks, skills, MCP, repository context or export.
