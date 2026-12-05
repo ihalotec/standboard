@@ -67,8 +67,8 @@ async function run() {
     const result = await session.sendAndWait(prompt, 9000);
     const verdict = parseVerdict(result?.data?.content);
     await session.disconnect();
-    if (verdict === COMPARISON.NOT_EVALUATED) process.exitCode = 1;
-    else process.stdout.write(verdict);
+    if (verdict.verdict === COMPARISON.NOT_EVALUATED) process.exitCode = 1;
+    else process.stdout.write(JSON.stringify(verdict));
   } finally {
     await client.stop();
   }

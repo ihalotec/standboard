@@ -6,9 +6,12 @@ import { createGeminiService } from '../../src/server/geminiService';
 import { createMemoryWorkspaceStore } from '../../src/server/store';
 import { CHUNK_BYTES, CHUNK_MS, validateSpeechFixture } from './synthetic-speech.mjs';
 import { scoreSyntheticTranscript } from './synthetic-transcript-match.mjs';
-import { COMPARISON, createCopilotJudge, judgeConfig, verifyJudgeInstalled } from './copilot-transcript-judge.mjs';
+import { COMPARISON, createCopilotJudge, judgeConfig, NOT_EVALUATED, verifyJudgeInstalled } from './copilot-transcript-judge.mjs';
+
+import { preparePrivateReport, writePrivateReport } from './private-qa-report.mjs';
 
 const live = process.argv.includes('--live');
+const privateReport = live ? preparePrivateReport(process.env) : null;
 const config = live ? judgeConfig(process.env) : null;
 if (live && (!config || !verifyJudgeInstalled(config))) {
   throw new Error('NOT_EVALUATED: Copilot Free attestation, scoped token and pinned SDK are required before live QA.');
@@ -102,7 +105,11 @@ async function session(kind: Scenario) {
   let finalText = '', overflow = false, compareStarted = false;
   const judgeAbort = new AbortController();
   const compare = live ? liveJudge : createCopilotJudge({}, (_config, { locale, sample }) =>
-    scoreSyntheticTranscript(sample, locale).accepted ? COMPARISON.MATCH : COMPARISON.MISMATCH);
+    JSON.stringify({
+      verdict: scoreSyntheticTranscript(sample, locale).accepted ? COMPARISON.MATCH : COMPARISON.MISMATCH,
+      score: 100, reason: 'Synthetic verifier fixture.',
+    }));
+  let judgment: { verdict: string; score: number | null; reason: string | null } = NOT_EVALUATED;
   let audioChunks = 0, inputEnded = false, interimEvents = 0, finalEvents = 0;
   const closeCountBefore = mockCloseCount;
   try {
@@ -133,8 +140,9 @@ async function session(kind: Scenario) {
           compareStarted = true;
           void compare({ locale, sample: finalText, signal: judgeAbort.signal }).then(result => {
             if (judgeAbort.signal.aborted) return;
-            if (result === COMPARISON.MATCH) done();
-            else stop(result === COMPARISON.MISMATCH ? 'MISMATCH' : 'NOT_EVALUATED: Copilot unavailable or invalid verdict.');
+            judgment = result;
+            if (result.verdict === COMPARISON.MATCH) done();
+            else stop(result.verdict === COMPARISON.MISMATCH ? 'MISMATCH' : 'NOT_EVALUATED: Copilot unavailable or invalid verdict.');
           }).catch(() => stop('NOT_EVALUATED: verifier unavailable.'));
         }, FINAL_QUIET_MS);
       };
@@ -184,19 +192,28 @@ async function session(kind: Scenario) {
           interimEvents++;
         } else if (ready && locale && m.type === 'final' && typeof m.text === 'string') {
           finalEvents++;
-          if (compareStarted) { stop('NOT_EVALUATED: final text changed during comparison.'); return; }
           const segment = m.text.trim();
           if (segment && !overflow) {
             const updated = finalText ? finalText + ' ' + segment : segment;
             if (updated.length > 600) { overflow = true; finalText = ''; }
             else finalText = updated;
           }
+          if (compareStarted) { stop('NOT_EVALUATED: final text changed during comparison.'); return; }
           finishTranscription();
         }
         if (kind === 'interview' && audio && turnDone) done();
       });
     });
   } finally {
+    if (locale && privateReport) {
+      privateReport.locales[locale] = {
+        finalTranscript: finalText.trim() || null,
+        eof: inputEnded,
+        finalEvents,
+        overflow,
+        ...judgment,
+      };
+    }
     ws.close();
     const tracker = getLiveSessionTracker(app);
     for (let i = 0; i < 40 && tracker?.activeCount(); i++) await sleep(25);
@@ -258,4 +275,8 @@ try {
   for (const ws of sockets) ws.close();
   getLiveSessionTracker(app)?.closeAll();
   server.stop(true);
+  if (privateReport) {
+    try { await writePrivateReport(privateReport); }
+    catch { console.error('Encrypted QA report could not be written.'); process.exitCode = 1; }
+  }
 }

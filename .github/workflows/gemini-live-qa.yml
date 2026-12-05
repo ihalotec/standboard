@@ -6,6 +6,10 @@ on:
         description: 'I confirmed this token belongs to Copilot Free with no paid overage'
         type: boolean
         default: false
+      include_encrypted_report:
+        description: 'Upload encrypted synthetic transcripts, scores, and reasons'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -13,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   live-smoke:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'ihalotec/standboard' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     environment: gemini-live-qa
@@ -46,7 +50,10 @@ jobs:
         shell: bash
         run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
       - name: Verify interview, transcription and reconnect against Gemini
+        id: smoke
         env:
+          QA_ENCRYPT_REPORT: ${{ inputs.include_encrypted_report }}
+          QA_REPORT_KEY: ${{ inputs.include_encrypted_report && secrets.QA_REPORT_KEY || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_QA_PCM: ${{ runner.temp }}/gemini-qa.pcm
           GEMINI_QA_PCM_ID: ${{ runner.temp }}/gemini-qa-id.pcm
@@ -56,3 +63,11 @@ jobs:
         run: |
           export COPILOT_QA_NODE="$(command -v node)"
           "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts --live
+      - name: Upload encrypted synthetic evidence
+        if: ${{ !cancelled() && inputs.include_encrypted_report && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standboard-encrypted-qa-evidence
+          path: ${{ runner.temp }}/standboard-synthetic-qa-v1.enc.json
+          if-no-files-found: warn
+          retention-days: 3

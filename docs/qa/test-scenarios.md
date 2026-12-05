@@ -55,3 +55,44 @@ scenario is three opt-in clients in the same private media room, one moderator, 
 labels and consent, participant departure/rejoin, and moderator outage while human
 audio continues. This requires the actual media integration; a Gemini-only smoke
 result does not prove conference readiness.
+
+
+### Optional encrypted evidence (synthetic data only)
+
+The live pass still requires Copilot to return a valid semantic `MATCH`, after a
+nonempty final and EOF. Copilot returns JSON with a verdict, an integer score
+from 0 through 100, and a short reason. The score is advisory: it does not change
+the verdict or establish calibrated recognition accuracy. A bad or unavailable
+answer stays `NOT_EVALUATED`; there is no fallback matcher. None of the
+transcript, score, or reason is written to public workflow logs.
+
+1. On your own computer, generate a random key once:
+   `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`.
+   Save it in a password manager and add the same value as `QA_REPORT_KEY` in
+   the existing GitHub Actions environment **gemini-live-qa**. Don't paste it
+   into chat or into a command argument. Lost keys cannot decrypt old reports.
+2. In the protected manual workflow on `main`, opt in to **Upload encrypted
+   synthetic transcripts, scores, and reasons** in addition to the usual
+   Free/no-paid-overage attestation. A missing/malformed key stops opt-in
+   runs before live provider calls. Keep this off for ordinary runs.
+3. Download **standboard-encrypted-qa-evidence** from Actions and unzip it.
+   It can be present even on a failed run when the harness produced evidence;
+   an early setup failure produces no report. Treat it as publicly
+   downloadable ciphertext; the artifact expires in three days.
+4. From a trusted checkout of this repository, decode locally in a private
+   Bash terminal (adjust the path to the downloaded file). This requires Node
+   and no network access. The key is hidden, is not passed as an argument, and
+   is unset afterward. Do not run in CI or record/share the terminal:
+
+   ```bash
+   ( read -rsp 'QA report key: ' qa_key && printf '\n' &&
+     printf '%s\n' "$qa_key" | node tests/qa/decrypt-private-qa-report.mjs ./standboard-synthetic-qa-v1.enc.json )
+   ```
+
+The file contains an AES-256-GCM versioned envelope
+`{"version":1,"nonce":"…","tag":"…","ciphertext":"…"}`.
+Decrypted data has `source` and `locales.en`/`locales.id`; each locale contains
+`finalTranscript`, `eof`, `finalEvents`, `overflow`, `verdict`, `score`,
+and `reason`. A locale not reached is null; no usable final or unavailable
+judge data is also represented with null values. Only the synthetic speech
+fixtures are in scope; never use production/user transcripts for this feature.
