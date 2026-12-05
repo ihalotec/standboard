@@ -29,9 +29,12 @@ stage fails, but any failure leaves the run failed. It verifies local cleanup, n
 cancellation or reconnect continuity for a transcription stream. Both locales require
 finalized text, explicit EOF and a Copilot semantic MATCH. The old edit similarity is
 used only by deterministic mocks in ordinary CI; it is not a fallback or pass signal for live QA.
-A short quiet window after the last final allows late finalized segments to count; it
-is not a provider completion acknowledgment. A final that arrives during the judge turn
-invalidates that verdict. Timeout logs include only counters/lengths and fixed status codes,
+The harness waits for both 1,500 ms after local EOF and 600 ms after the latest final before
+asking Copilot once per locale, with the original 38-second stage deadline. These timers do not
+acknowledge provider completion, and a model turn completion does not imply transcript completion.
+A final that arrives during the judge turn still invalidates that verdict. QA logs include bounded
+arrival counts and timing relative to EOF/judging (negative means the event arrived before the
+reference), transcript lengths on timeouts, and fixed status codes,
 not transcripts, prompts, or raw Copilot responses. No retries, real participant data, audio artifacts, OAuth, or deployment.
 The default run publishes no transcripts; only the explicit synthetic-only
 option below can publish its allowlisted evidence. The normal CI uses a mock provider without this environment

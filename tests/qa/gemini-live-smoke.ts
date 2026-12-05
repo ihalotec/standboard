@@ -48,7 +48,11 @@ let mockInterrupted = false;
 let mockSuppressFinal = false;
 let mockLocale: Locale = 'en';
 let mockExtraFinal = false;
+let mockTailDelayMs = 0;
+const mockJudgeSamples: string[] = [];
+const MIN_POST_EOF_MS = 1500;
 const FINAL_QUIET_MS = 600;
+const LIVE_STAGE_DEADLINE_MS = 38_000;
 let mockCloseCount = 0;
 const app = createStandBoardApp({
   store: createMemoryWorkspaceStore(),
@@ -78,7 +82,9 @@ const app = createStandBoardApp({
           }
           if (audioStreamEnd && audioSeen && !mockSuppressFinal) {
             audioSeen = false;
-            for (const segment of mockText) callbacks.onFinal(segment);
+            callbacks.onFinal(mockText[0]);
+            if (mockTailDelayMs) setTimeout(() => callbacks.onFinal(mockText[1]), mockTailDelayMs);
+            else callbacks.onFinal(mockText[1]);
             if (mockExtraFinal) {
               setTimeout(() => callbacks.onFinal('This extra sentence was not spoken.'), 100);
             }
@@ -108,12 +114,16 @@ async function session(kind: Scenario) {
   sockets.add(ws);
   let ready = false, audio = false, turnDone = false;
   let finalText = '', overflow = false, compareStarted = false;
+  let eofAt: number | null = null, firstFinalAt: number | null = null, lastFinalAt: number | null = null;
+  let judgeAt: number | null = null, finalsBeforeEof = 0;
   const judgeAbort = new AbortController();
-  const compare = live ? liveJudge : createCopilotJudge({}, (_config, { locale, sample }) =>
-    JSON.stringify({
+  const compare = live ? liveJudge : createCopilotJudge({}, (_config, { locale, sample }) => {
+    mockJudgeSamples.push(sample);
+    return JSON.stringify({
       verdict: scoreSyntheticTranscript(sample, locale).accepted ? COMPARISON.MATCH : COMPARISON.MISMATCH,
       score: 100, reason: 'Synthetic verifier fixture.',
-    }));
+    });
+  });
   let judgment: { verdict: string; score: number | null; reason: string | null } = NOT_EVALUATED;
   let audioChunks = 0, inputEnded = false, interimEvents = 0, finalEvents = 0;
   const closeCountBefore = mockCloseCount;
@@ -128,7 +138,7 @@ async function session(kind: Scenario) {
             (live ? ` (sdkAudio=${protocolCounts.sdk_audio}, sdkEof=${protocolCounts.sdk_eof}, sdkInterim=${protocolCounts.sdk_interim}, sdkFinal=${protocolCounts.sdk_final}, sdkOther=${protocolCounts.sdk_other})` : '')
           : '';
         fail(new Error(kind + (locale ? ': NOT_EVALUATED' : '') + ' exceeded the smoke-test deadline' + detail + '.'));
-      }, live ? 38_000 : 4_000);
+      }, live ? LIVE_STAGE_DEADLINE_MS : 4_000);
       const releaseTimers = () => {
         clearTimeout(alarm);
         clearTimeout(finalQuietTimer);
@@ -137,19 +147,21 @@ async function session(kind: Scenario) {
       const done = () => { releaseTimers(); pass(); };
       const finishTranscription = () => {
         clearTimeout(finalQuietTimer);
-        if (!locale || !inputEnded || !finalEvents || compareStarted) return;
-        // Do not classify a still-changing prefix. Late text while the single
-        // advisory request is in-flight invalidates it; there is no retry.
+        if (!locale || eofAt === null || lastFinalAt === null || compareStarted) return;
+        // Both bounds must hold. Neither is an upstream completion acknowledgment.
+        // A final arriving during the only judge request still invalidates it.
+        const readyAt = Math.max(eofAt + MIN_POST_EOF_MS, lastFinalAt + FINAL_QUIET_MS);
         finalQuietTimer = setTimeout(() => {
           if (overflow || !finalText.trim()) { stop('NOT_EVALUATED: no bounded final text.'); return; }
           compareStarted = true;
+          judgeAt = performance.now();
           void compare({ locale, sample: finalText, signal: judgeAbort.signal }).then(result => {
             if (judgeAbort.signal.aborted) return;
             judgment = result;
             if (result.verdict === COMPARISON.MATCH) done();
             else stop(result.verdict === COMPARISON.MISMATCH ? 'MISMATCH' : 'NOT_EVALUATED: Copilot unavailable or invalid verdict.');
           }).catch(() => stop('NOT_EVALUATED: verifier unavailable.'));
-        }, FINAL_QUIET_MS);
+        }, Math.max(0, Math.ceil(readyAt - performance.now())));
       };
       const stop = (message: string) => { releaseTimers(); fail(new Error(kind + ': ' + message)); };
       ws.addEventListener('error', () => stop('loopback WebSocket transport error.'));
@@ -186,6 +198,7 @@ async function session(kind: Scenario) {
               if (ws.readyState !== WebSocket.OPEN) return;
               ws.send(JSON.stringify({ audioStreamEnd: true }));
               inputEnded = true;
+              eofAt = performance.now();
               finishTranscription();
             })().catch(() => stop('could not send QA audio.'));
           }
@@ -197,6 +210,10 @@ async function session(kind: Scenario) {
           interimEvents++;
         } else if (ready && locale && m.type === 'final' && typeof m.text === 'string') {
           finalEvents++;
+          const finalAt = performance.now();
+          firstFinalAt ??= finalAt;
+          lastFinalAt = finalAt;
+          if (eofAt === null) finalsBeforeEof++;
           const segment = m.text.trim();
           if (segment && !overflow) {
             const updated = finalText ? finalText + ' ' + segment : segment;
@@ -210,6 +227,15 @@ async function session(kind: Scenario) {
       });
     });
   } finally {
+    if (locale && live) {
+      const elapsed = (start: number | null, end: number | null) =>
+        start === null || end === null ? 'n/a' :
+          Math.max(-LIVE_STAGE_DEADLINE_MS, Math.min(LIVE_STAGE_DEADLINE_MS, Math.round(end - start)));
+      console.log('QA timing ' + locale + ' (finals=' + Math.min(999, finalEvents) +
+        ', preEofFinals=' + Math.min(999, finalsBeforeEof) + ', eofToFirstFinalMs=' + elapsed(eofAt, firstFinalAt) +
+        ', eofToLastFinalMs=' + elapsed(eofAt, lastFinalAt) + ', eofToJudgeMs=' + elapsed(eofAt, judgeAt) +
+        ', lastFinalToJudgeMs=' + elapsed(lastFinalAt, judgeAt) + ')');
+    }
     if (locale && syntheticReport) {
       syntheticReport.record(locale, { finalTranscript: finalText.trim() || null, ...judgment });
     }
@@ -235,6 +261,14 @@ try {
     }
   }
   if (!live) {
+    mockTailDelayMs = 850;
+    const before = mockJudgeSamples.length;
+    await session('transcribe-en');
+    if (mockJudgeSamples.length !== before + 1 || mockJudgeSamples[before] !== 'This is a stand-up tezt.') {
+      throw new Error('The delayed final was not included in the sole judge request.');
+    }
+    console.log('PASS 850 ms final tail included before sole comparison (mock provider)');
+    mockTailDelayMs = 0;
     mockSuppressFinal = true;
     let rejectedWithoutFinal = false;
     try {
