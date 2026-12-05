@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openReport, preparePrivateReport, sealReport, writePrivateReport } from './private-qa-report.mjs';
+import { prepareSyntheticReport } from './public-synthetic-report.mjs';
 import test from 'node:test';
 import { COMPARISON, createCopilotJudge, createRamProfile, isNoSwapMount, judgeConfig, judgePrompt, NOT_EVALUATED, parseVerdict } from './copilot-transcript-judge.mjs';
 import { judgeSessionOptions } from './copilot-transcript-worker.mjs';
@@ -124,4 +125,65 @@ test('Copilot profile uses private noswap tmpfs rather than normal disk temp', {
     assert.equal(await readFile(join(dir, 'synthetic-session-fixture'), 'utf8'), 'provider-free session fixture');
     assert.throws(() => createRamProfile('../escape'), /noswap tmpfs is required/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('public report requires exact manual canonical workflow and fixed generated fixture paths', () => {
+  const eligible = {
+    ...env,
+    QA_PUBLIC_SYNTHETIC_REPORT: 'true', GITHUB_RUN_ATTEMPT: '1', GITHUB_REPOSITORY: 'ihalotec/standboard',
+    GITHUB_WORKFLOW_REF: 'ihalotec/standboard/.github/workflows/gemini-live-qa.yml@refs/heads/main',
+    RUNNER_TEMP: '/runner/tmp', GITHUB_OUTPUT: '/runner/step-output', GEMINI_QA_PCM: '/runner/tmp/gemini-qa.pcm', GEMINI_QA_PCM_ID: '/runner/tmp/gemini-qa-id.pcm',
+  };
+  assert.equal(prepareSyntheticReport({ ...eligible, QA_PUBLIC_SYNTHETIC_REPORT: 'false' }), null);
+  assert.deepEqual(prepareSyntheticReport(eligible).fixturePaths, { en: eligible.GEMINI_QA_PCM, id: eligible.GEMINI_QA_PCM_ID });
+  for (const altered of [
+    { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REPOSITORY: 'fork/standboard' },
+    { GITHUB_REF: 'refs/heads/other' }, { GITHUB_WORKFLOW_REF: eligible.GITHUB_WORKFLOW_REF.replace('gemini-live-qa', 'other') },
+    { GEMINI_QA_PCM_ID: '/runner/tmp/real-user-audio.pcm' },
+  ]) assert.throws(() => prepareSyntheticReport({ ...eligible, ...altered }), /requires/);
+});
+
+test('public report preserves normal bilingual text and only publishes the allowed fields', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'standboard-public-report-test-'));
+  try {
+    const stale = join(directory, 'standboard-synthetic-qa.json');
+    const output = join(directory, 'github-output');
+    await writeFile(stale, 'unsafe pre-existing file');
+    await writeFile(output, '');
+    const report = prepareSyntheticReport({
+      ...env, QA_PUBLIC_SYNTHETIC_REPORT: 'true', GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_REPOSITORY: 'ihalotec/standboard', GITHUB_WORKFLOW_REF: 'ihalotec/standboard/.github/workflows/gemini-live-qa.yml@refs/heads/main',
+      RUNNER_TEMP: directory, GITHUB_OUTPUT: output, GEMINI_QA_PCM: join(directory, 'gemini-qa.pcm'), GEMINI_QA_PCM_ID: join(directory, 'gemini-qa-id.pcm'),
+      GEMINI_API_KEY: 'unusual-fake-key-not-in-pattern',
+    });
+    assert.throws(() => report.record('real-user', { finalTranscript: 'do not write' }), /synthetic QA locale/);
+    const ordinary = 'This is a stand-up test. [synthetic]';
+    report.record('en', { finalTranscript: ordinary, verdict: 'MISMATCH', score: 88, reason: 'Synthetic reasoning.', audio: 'raw-audio', headers: { secret: 'raw-metadata' } });
+    const path = await report.write();
+    assert.notEqual(path, stale);
+    assert.equal(await readFile(stale, 'utf8'), 'unsafe pre-existing file');
+    assert.equal(await readFile(output, 'utf8'), 'public_report_path=' + path + '\n');
+    const first = await readFile(path, 'utf8');
+    assert.doesNotMatch(first, /raw-audio|raw-metadata/);
+    assert.deepEqual(JSON.parse(first), { version: 1, source: 'synthetic-gemini-live-qa', locales: {
+      en: { reference: 'This is a standup test.', finalTranscript: ordinary, verdict: 'MISMATCH', score: 88, reason: 'Synthetic reasoning.' },
+      id: { reference: 'Ini adalah tes rapat harian.', finalTranscript: null, verdict: 'NOT_EVALUATED', score: null, reason: null },
+    } });
+    report.record('en', { finalTranscript: 'Prohibited fake value unusual-fake-key-not-in-pattern', verdict: 'MATCH', score: 97, reason: 'Key-like string: github_pat_SYNTHETIC_FAKE1234' });
+    report.record('id', { finalTranscript: 'Ini adalah tes rapat harian.', verdict: 'NOT_EVALUATED', score: 95, reason: 'Do not publish.' });
+    const laterPath = await report.write();
+    assert.notEqual(laterPath, path);
+    const final = await readFile(laterPath, 'utf8');
+    assert.doesNotMatch(final, /unusual-fake-key|github_pat_|Do not publish/);
+    const locales = JSON.parse(final).locales;
+    assert.equal(locales.en.finalTranscript, '[REDACTED: possible credential]');
+    assert.equal(locales.en.reason, '[REDACTED: possible credential]');
+    assert.equal(locales.id.finalTranscript, 'Ini adalah tes rapat harian.');
+    assert.equal(locales.id.score, null);
+    const confirmedOutputs = await readFile(output, 'utf8');
+    await rm(output);
+    await assert.rejects(() => report.write(), { code: 'ENOENT' });
+    await assert.rejects(() => readFile(output, 'utf8'), { code: 'ENOENT' });
+    assert.equal(confirmedOutputs, 'public_report_path=' + path + '\npublic_report_path=' + laterPath + '\n');
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

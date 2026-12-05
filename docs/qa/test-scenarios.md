@@ -32,8 +32,9 @@ used only by deterministic mocks in ordinary CI; it is not a fallback or pass si
 A short quiet window after the last final allows late finalized segments to count; it
 is not a provider completion acknowledgment. A final that arrives during the judge turn
 invalidates that verdict. Timeout logs include only counters/lengths and fixed status codes,
-not transcripts, prompts, or raw Copilot responses. No retries, real participant data, transcript/audio artifacts,
-OAuth, or deployment. The normal CI uses a mock provider without this environment
+not transcripts, prompts, or raw Copilot responses. No retries, real participant data, audio artifacts, OAuth, or deployment.
+The default run publishes no transcripts; only the explicit synthetic-only
+option below can publish its allowlisted evidence. The normal CI uses a mock provider without this environment
 or secret, rejects interim-only, trailing-final and interrupted-turn false positives,
 and checks exactly-once provider close.
 
@@ -43,7 +44,7 @@ Verify Copilot Free and a $0 optional paid-usage budget where billing settings o
 The operator must confirm the account is Copilot Free with no paid overage and intentionally
 enable the manual checkbox (off by default); the token prefix is not proof of scope, and CI cannot verify the account or enforce billing.
 Do not opt in unless those conditions are independently verified. Missing attestation,
-credentials, unavailable quota, non-enum/empty result or timeout is **NOT_EVALUATED**, a
+credentials, unavailable quota, invalid/empty response or timeout is **NOT_EVALUATED**, a
 non-success, not a transcript mismatch. A credential-free, network-disabled native runtime startup/stop check must pass before Gemini starts. The isolated GitHub Copilot runtime uses Auto
 with no fixed model; it receives only the synthetic reference and final sample in an
 ephemeral folder via stdin. No tools, hooks, skills, MCP, repository context or export.
@@ -57,45 +58,31 @@ audio continues. This requires the actual media integration; a Gemini-only smoke
 result does not prove conference readiness.
 
 
-### Optional encrypted evidence (synthetic data only)
+### Optional public report (fixed synthetic data only)
 
-The live pass still requires Copilot to return a valid semantic `MATCH`, after a
-nonempty final and EOF. Copilot returns JSON with a verdict, an integer score
-from 0 through 100, and a short reason. The score is advisory: it does not change
-the verdict or establish calibrated recognition accuracy. A bad or unavailable
-answer stays `NOT_EVALUATED`; there is no fallback matcher. None of the
-transcript, score, or reason is written to public workflow logs.
+1. Open **Gemini Live QA** in GitHub Actions and select **Run workflow** from
+   `main`. Complete the usual protected-run requirements and check **Upload a
+   PUBLIC unencrypted report from fixed synthetic fixtures only**. This is
+   off by default. No report-specific key is needed. Use a fresh manual
+   dispatch: **Re-run jobs** does not replay a live attempt.
+2. Open the run summary and download **standboard-public-synthetic-qa**. Open
+   `standboard-synthetic-qa.json` in any text editor. Anyone who can download
+   artifacts from this public repository can read it for three days. A
+   failed run can include available results only after a fresh sanitized report
+   is written successfully. Early failures produce no artifact.
+3. The English (`en`) and Indonesian (`id`) entries contain the fixed
+   reference, bounded final transcript, Copilot semantic verdict, advisory
+   integer score (0–100), and short reason. Missing/unavailable fields are
+   null. The score does not determine pass; only a valid Copilot `MATCH`
+   does. The report omits credential-looking values, and no transcript or
+   reason is printed in Actions logs. Never use this feature with actual
+   user or production audio.
 
-1. On your own computer, generate a random key once:
-   `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`.
-   Save it in a password manager and add the same value as `QA_REPORT_KEY` in
-   the existing GitHub Actions environment **gemini-live-qa**. Don't paste it
-   into chat or into a command argument. Lost keys cannot decrypt old reports.
-2. In the protected manual workflow on `main`, opt in to **Upload encrypted
-   synthetic transcripts, scores, and reasons** in addition to the usual
-   Free/no-paid-overage attestation. A missing/malformed key stops opt-in
-   runs before live provider calls. Keep this off for ordinary runs.
-3. Download **standboard-encrypted-qa-evidence** from Actions and unzip it.
-   It can be present even on a failed run when the harness produced evidence;
-   an early setup failure produces no report. Treat it as publicly
-   downloadable ciphertext; the artifact expires in three days.
-4. From a trusted checkout of this repository, decode locally in a private
-   Bash terminal (adjust the path to the downloaded file). This requires Node
-   and no network access. The key is hidden, is not passed as an argument, and
-   is unset afterward. Do not run in CI or record/share the terminal:
+Earlier encrypted artifacts are unchanged. Only those historical reports
+still need the old password-manager key and
+`tests/qa/decrypt-private-qa-report.mjs` (supply the key on stdin from a hidden
+prompt). A lost historical key cannot be recovered from the artifact.
 
-   ```bash
-   ( read -rsp 'QA report key: ' qa_key && printf '\n' &&
-     printf '%s\n' "$qa_key" | node tests/qa/decrypt-private-qa-report.mjs ./standboard-synthetic-qa-v1.enc.json )
-   ```
-
-The file contains an AES-256-GCM versioned envelope
-`{"version":1,"nonce":"…","tag":"…","ciphertext":"…"}`.
-Decrypted data has `source` and `locales.en`/`locales.id`; each locale contains
-`finalTranscript`, `eof`, `finalEvents`, `overflow`, `verdict`, `score`,
-and `reason`. A locale not reached is null; no usable final or unavailable
-judge data is also represented with null values. Only the synthetic speech
-fixtures are in scope; never use production/user transcripts for this feature.
 The Copilot SDK's temporary profile can hold transient session history. The
 hosted runner checks a private, 64 MiB Linux tmpfs mounted with `noswap` and
 `nodev,nosuid,noexec`; the normal temp directory is never used for SDK

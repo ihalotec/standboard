@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const COMPARISON = Object.freeze({ MATCH: 'MATCH', MISMATCH: 'MISMATCH', NOT_EVALUATED: 'NOT_EVALUATED' });
-const references = { en: 'This is a standup test.', id: 'Ini adalah tes rapat harian.' };
+import references from './synthetic-utterances.json' with { type: 'json' };
 const entrypoint = fileURLToPath(new URL('./copilot-transcript-worker.mjs', import.meta.url));
 const MAX_TEXT = 600;
 const TIMEOUT_MS = 12_000;
