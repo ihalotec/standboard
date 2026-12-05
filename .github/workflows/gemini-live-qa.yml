@@ -32,4 +32,5 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_QA_PCM: ${{ runner.temp }}/gemini-qa.pcm
+          GEMINI_QA_PCM_ID: ${{ runner.temp }}/gemini-qa-id.pcm
         run: '"$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts --live'

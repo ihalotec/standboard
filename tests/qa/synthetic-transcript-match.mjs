@@ -1,5 +1,5 @@
 // Only compares finalized synthetic QA speech, never production transcripts.
-const REFERENCE = 'this is a standup test';
+const REFERENCES = { en: 'this is a standup test', id: 'ini adalah tes rapat harian' };
 const LIMIT = 600;
 
 function normalize(text) {
@@ -20,7 +20,9 @@ function editDistance(a, b) {
   return row[b.length];
 }
 
-export function scoreSyntheticTranscript(text) {
+export function scoreSyntheticTranscript(text, locale = 'en') {
+  const REFERENCE = Object.hasOwn(REFERENCES, locale) ? REFERENCES[locale] : null;
+  if (!REFERENCE) return { accepted: false, percent: 0 };
   if (typeof text !== 'string' || !text || text.length > LIMIT) return { accepted: false, percent: 0 };
   const normalized = normalize(text);
   if (normalized.length > LIMIT) return { accepted: false, percent: 0 };
@@ -39,7 +41,7 @@ export function scoreSyntheticTranscript(text) {
   };
 }
 
-export function createFinalTranscriptMatcher() {
+export function createFinalTranscriptMatcher(locale = 'en') {
   let words = '', overflow = false;
   return {
     acceptEvent(type, text) {
@@ -54,7 +56,7 @@ export function createFinalTranscriptMatcher() {
       words = words ? words + ' ' + segment : segment;
     },
     status(inputEnded) {
-      const result = scoreSyntheticTranscript(words);
+      const result = scoreSyntheticTranscript(words, locale);
       return { accepted: inputEnded === true && result.accepted, percent: result.percent };
     },
   };

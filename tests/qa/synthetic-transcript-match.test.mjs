@@ -33,3 +33,12 @@ test('only joined final segments may pass, and only after sending EOF', () => {
   for (const segment of ['x'.repeat(600), 'This is a stand up test!']) gate.acceptEvent('final', segment);
   assert.deepEqual(gate.status(true), { accepted: false, percent: 0 });
 });
+
+test('Indonesian has a distinct accepted reference and cutoff', () => {
+  assert.deepEqual(scoreSyntheticTranscript('Ini adalah TES rapat harian!', 'id'), { accepted: true, percent: 100 });
+  assert.equal(scoreSyntheticTranscript('Ini adala tes rapat harian', 'id').accepted, true);
+  assert.equal(scoreSyntheticTranscript('Ini adalah tes rapat', 'id').accepted, false);
+  assert.equal(scoreSyntheticTranscript('Ini adalah tes rapat harian', 'en').accepted, false);
+  assert.equal(scoreSyntheticTranscript('This is a standup test', 'id').accepted, false);
+  assert.equal(scoreSyntheticTranscript('This is a standup test', 'unknown').accepted, false);
+});
