@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createStandBoardApp, getLiveSessionTracker } from '../../src/server/app';
 import { createGeminiService } from '../../src/server/geminiService';
 import { createMemoryWorkspaceStore } from '../../src/server/store';
+import { CHUNK_BYTES, CHUNK_MS, validateSpeechFixture } from './synthetic-speech.mjs';
 
 const live = process.argv.includes('--live');
 if (live && !process.env.GEMINI_API_KEY?.trim()) {
@@ -11,7 +12,8 @@ if (live && !process.env.GEMINI_API_KEY?.trim()) {
 }
 const utterance = live
   ? await readFile(process.env.GEMINI_QA_PCM ?? '')
-  : Buffer.alloc(3200);
+  : Buffer.alloc(CHUNK_BYTES);
+if (live) validateSpeechFixture(utterance);
 if (!utterance.length || utterance.length > 320_000 || utterance.length % 2 !== 0) {
   throw new Error('QA fixture must be nonempty 16-bit PCM bounded to 10 seconds.');
 }
@@ -116,11 +118,12 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
             ws.send(JSON.stringify({ text: 'Say one short greeting only in English.' }));
           } else {
             void (async () => {
-              for (let offset = 0; offset < utterance.length; offset += 3200) {
+              for (let offset = 0; offset < utterance.length; offset += CHUNK_BYTES) {
                 if (ws.readyState !== WebSocket.OPEN) return;
-                ws.send(JSON.stringify({ audio: utterance.subarray(offset, offset + 3200).toString('base64') }));
+                ws.send(JSON.stringify({ audio: utterance.subarray(offset, offset + CHUNK_BYTES).toString('base64') }));
                 audioChunks++;
-                if (live && offset + 3200 < utterance.length) await sleep(100);
+                // Let each packet's real-time duration elapse before the next one or EOF.
+                if (live) await sleep(CHUNK_MS);
               }
               if (ws.readyState !== WebSocket.OPEN) return;
               ws.send(JSON.stringify({ audioStreamEnd: true }));
