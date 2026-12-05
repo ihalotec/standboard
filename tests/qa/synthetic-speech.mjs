@@ -23,14 +23,16 @@ function sampleCount(bytes) {
 function signalShape(bytes) {
   let peak = 0, voiced = 0, first = -1, last = -1;
   for (let offset = 0; offset < bytes.length; offset += RMS_WINDOW * FRAME_BYTES) {
-    let squares = 0, samples = 0;
+    let squares = 0, samples = 0, energized = 0;
     for (let i = offset; i < Math.min(bytes.length, offset + RMS_WINDOW * FRAME_BYTES); i += FRAME_BYTES) {
       const sample = bytes.readInt16LE(i);
       peak = Math.max(peak, Math.abs(sample));
       squares += sample ** 2;
+      if (Math.abs(sample) >= 250) energized++;
       samples++;
     }
-    if (samples === RMS_WINDOW && Math.sqrt(squares / samples) >= 350) {
+    // RMS alone lets a single impulse dominate a window. Require occupied energy too.
+    if (samples === RMS_WINDOW && energized >= RMS_WINDOW / 8 && Math.sqrt(squares / samples) >= 350) {
       voiced++;
       if (first < 0) first = offset / FRAME_BYTES;
       last = offset / FRAME_BYTES;

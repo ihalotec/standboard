@@ -29,3 +29,13 @@ test('rejects silence, one loud sample, corrupt PCM and missing quiet padding', 
   prepared.writeInt16LE(500, 0);
   assert.throws(() => validateSpeechFixture(prepared), /quiet/);
 });
+
+test('rejects a sparse impulse train even when individual RMS windows are loud', () => {
+  const impulses = Buffer.alloc(32_000);
+  for (let frame = 0; frame < 16_000; frame += 480) impulses.writeInt16LE(30_000, frame * 2);
+  assert.throws(() => prepareSpeechFixture(impulses), /sustained/);
+
+  const paddedImpulses = Buffer.alloc(38_400 * 2);
+  for (let frame = 4_800; frame < 20_800; frame += 480) paddedImpulses.writeInt16LE(19_660, frame * 2);
+  assert.throws(() => validateSpeechFixture(paddedImpulses), /sustained/);
+});
