@@ -1,0 +1,29 @@
+name: Offline native verifier for private Gemini report
+on:
+  push:
+    branches: [test/dot-private-gemini-report-native-check]
+permissions:
+  contents: read
+jobs:
+  private-report-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8c7c91f40100a66be73d4b56f760606fe18ae483
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - run: npm install --prefix "$RUNNER_TEMP/offline-sdk" --no-save --no-package-lock --ignore-scripts @microsoft/copilot-sdk@2.0.8
+      - name: Validate local native startup in checked tmpfs, no login/session/inference
+        run: |
+          node --input-type=module -e '
+            import { verifyJudgeInstalled } from "./tests/qa/copilot-transcript-judge.mjs";
+            if (!verifyJudgeInstalled({ sdkRoot: process.env.RUNNER_TEMP + "/offline-sdk", node: process.execPath })) process.exit(1);
+            console.log("PASS disconnected native SDK startup and shutdown using private tmpfs.");
+          '
+          printf 'Hosted runner active swap devices: %s\n' "$(awk 'END{print NR-1}' /proc/swaps)"
+      - run: node --test tests/qa/copilot-transcript-judge.test.mjs
