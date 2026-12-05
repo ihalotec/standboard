@@ -5,17 +5,23 @@ import { createStandBoardApp, getLiveSessionTracker } from '../../src/server/app
 import { createGeminiService } from '../../src/server/geminiService';
 import { createMemoryWorkspaceStore } from '../../src/server/store';
 import { CHUNK_BYTES, CHUNK_MS, validateSpeechFixture } from './synthetic-speech.mjs';
+import { createFinalTranscriptMatcher } from './synthetic-transcript-match.mjs';
 
 const live = process.argv.includes('--live');
 if (live && !process.env.GEMINI_API_KEY?.trim()) {
   throw new Error('GEMINI_API_KEY is missing from environment gemini-live-qa.');
 }
-const utterance = live
-  ? await readFile(process.env.GEMINI_QA_PCM ?? '')
-  : Buffer.alloc(CHUNK_BYTES);
-if (live) validateSpeechFixture(utterance);
-if (!utterance.length || utterance.length > 320_000 || utterance.length % 2 !== 0) {
-  throw new Error('QA fixture must be nonempty 16-bit PCM bounded to 10 seconds.');
+type Locale = 'en' | 'id';
+type Scenario = 'interview' | 'transcribe-en' | 'transcribe-id' | 'reconnect';
+const utterances: Record<Locale, Buffer> = {
+  en: live ? await readFile(process.env.GEMINI_QA_PCM ?? '') : Buffer.alloc(CHUNK_BYTES),
+  id: live ? await readFile(process.env.GEMINI_QA_PCM_ID ?? '') : Buffer.alloc(CHUNK_BYTES),
+};
+if (live) {
+  for (const locale of ['en', 'id'] as const) {
+    try { validateSpeechFixture(utterances[locale]); }
+    catch { throw new Error('Invalid synthetic PCM for transcription locale ' + locale + '.'); }
+  }
 }
 const protocolCounts = {
   sdk_audio: 0, sdk_eof: 0, sdk_interim: 0, sdk_final: 0, sdk_other: 0,
@@ -26,6 +32,9 @@ const service = createGeminiService({
 const token = randomUUID();
 let mockInterrupted = false;
 let mockSuppressFinal = false;
+let mockLocale: Locale = 'en';
+let mockExtraFinal = false;
+const FINAL_QUIET_MS = 600;
 let mockCloseCount = 0;
 const app = createStandBoardApp({
   store: createMemoryWorkspaceStore(),
@@ -45,17 +54,20 @@ const app = createStandBoardApp({
     }),
     connectLiveTranscribe: async ({ callbacks }) => {
       let audioSeen = false;
+      const mockText = mockLocale === 'id' ? ['Ini adalah tes', 'rapat harian.'] : ['This is a', 'stand-up tezt.'];
       return {
         sendRealtimeInput({ audio, audioStreamEnd }) {
           if (audio) {
             audioSeen = true;
             // A plausible interim result must not pass the QA smoke test.
-            callbacks.onInterim('This is a stand-up test.');
+            callbacks.onInterim(mockText.join(' '));
           }
           if (audioStreamEnd && audioSeen && !mockSuppressFinal) {
             audioSeen = false;
-            callbacks.onFinal('This is a');
-            callbacks.onFinal('stand-up test.');
+            for (const segment of mockText) callbacks.onFinal(segment);
+            if (mockExtraFinal) {
+              setTimeout(() => callbacks.onFinal('This extra sentence was not spoken.'), 100);
+            }
           }
         },
         close() { mockCloseCount++; },
@@ -68,33 +80,48 @@ const server = app.server;
 if (!server) throw new Error('QA loopback server did not start.');
 const sockets = new Set<WebSocket>();
 
-async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
-  const path = kind === 'transcribe' ? 'live-transcribe' : 'live-interview';
+async function session(kind: Scenario) {
+  const locale = kind === 'transcribe-en' ? 'en' : kind === 'transcribe-id' ? 'id' : null;
+  const path = locale ? 'live-transcribe' : 'live-interview';
+  if (locale) {
+    mockLocale = locale;
+    for (const key of Object.keys(protocolCounts) as (keyof typeof protocolCounts)[]) protocolCounts[key] = 0;
+  }
   const params = new URLSearchParams({
     token, memberName: 'QA Member', divisionName: 'QA Team', voice: 'Zephyr', language: 'en',
   });
   const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/ws/' + path + '?' + params);
   sockets.add(ws);
   let ready = false, audio = false, turnDone = false;
-  let finalWords = '';
+  const matcher = createFinalTranscriptMatcher(locale ?? 'en');
   let audioChunks = 0, inputEnded = false, interimEvents = 0, finalEvents = 0;
   const closeCountBefore = mockCloseCount;
   try {
     await new Promise<void>((pass, fail) => {
+      let finalQuietTimer: ReturnType<typeof setTimeout> | undefined;
       const alarm = setTimeout(() => {
-        const detail = kind === 'transcribe'
-          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents})` +
+        clearTimeout(finalQuietTimer);
+        const detail = locale
+          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents}, similarity=${matcher.status(inputEnded).percent}%)` +
             (live ? ` (sdkAudio=${protocolCounts.sdk_audio}, sdkEof=${protocolCounts.sdk_eof}, sdkInterim=${protocolCounts.sdk_interim}, sdkFinal=${protocolCounts.sdk_final}, sdkOther=${protocolCounts.sdk_other})` : '')
           : '';
         fail(new Error(kind + ' exceeded the smoke-test deadline' + detail + '.'));
       }, live ? 38_000 : 4_000);
-      const done = () => { clearTimeout(alarm); pass(); };
-      const finishTranscription = () => {
-        const normalized = finalWords.replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase()
-          .replace(/\bstand\s+up\b/g, 'standup');
-        if (inputEnded && /\bthis is a standup test\b/.test(normalized)) done();
+      const releaseTimers = () => {
+        clearTimeout(alarm);
+        clearTimeout(finalQuietTimer);
       };
-      const stop = (message: string) => { clearTimeout(alarm); fail(new Error(kind + ': ' + message)); };
+      const done = () => { releaseTimers(); pass(); };
+      const finishTranscription = () => {
+        clearTimeout(finalQuietTimer);
+        if (!inputEnded || !finalEvents) return;
+        // The model can emit multiple finalized segments. Do not resolve on a
+        // matching prefix; wait briefly for late finals after the input ends.
+        finalQuietTimer = setTimeout(() => {
+          if (matcher.status(inputEnded).accepted) done();
+        }, FINAL_QUIET_MS);
+      };
+      const stop = (message: string) => { releaseTimers(); fail(new Error(kind + ': ' + message)); };
       ws.addEventListener('error', () => stop('loopback WebSocket transport error.'));
       ws.addEventListener('close', () => stop('closed before required events.'));
       ws.addEventListener('message', e => {
@@ -116,7 +143,8 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
           if (kind === 'reconnect') { done(); return; }
           if (kind === 'interview') {
             ws.send(JSON.stringify({ text: 'Say one short greeting only in English.' }));
-          } else {
+          } else if (locale) {
+            const utterance = utterances[locale];
             void (async () => {
               for (let offset = 0; offset < utterance.length; offset += CHUNK_BYTES) {
                 if (ws.readyState !== WebSocket.OPEN) return;
@@ -135,11 +163,11 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
           audio = true;
         } else if (ready && m.type === 'turnComplete') {
           turnDone = true;
-        } else if (ready && kind === 'transcribe' && m.type === 'interim') {
+        } else if (ready && locale && m.type === 'interim') {
           interimEvents++;
-        } else if (ready && kind === 'transcribe' && m.type === 'final' && typeof m.text === 'string') {
+        } else if (ready && locale && m.type === 'final' && typeof m.text === 'string') {
           finalEvents++;
-          finalWords = (finalWords + ' ' + m.text).slice(-600);
+          matcher.acceptEvent(m.type, m.text);
           finishTranscription();
         }
         if (kind === 'interview' && audio && turnDone) done();
@@ -154,24 +182,42 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
       throw new Error(kind + ': expected exactly one close of the mock provider session.');
     }
   }
-  console.log('PASS ' + kind + ' (' + (live ? 'live provider' : 'mock provider') + ')');
+  const score = locale ? ', similarity=' + matcher.status(inputEnded).percent + '%' : '';
+  console.log('PASS ' + kind + ' (' + (live ? 'live provider' : 'mock provider') + score + ')');
 }
 
 try {
-  await session('interview');
-  await session('transcribe');
-  await session('reconnect');
+  const scenarios = ['interview', 'transcribe-en', 'transcribe-id', 'reconnect'] as const;
+  for (const kind of scenarios) {
+    try { await session(kind); }
+    catch (error) {
+      if (!live) throw error;
+      console.error(error instanceof Error ? error.message : kind + ': unknown smoke-test failure.');
+      process.exitCode = 1;
+    }
+  }
   if (!live) {
     mockSuppressFinal = true;
     let rejectedWithoutFinal = false;
     try {
-      await session('transcribe');
+      await session('transcribe-en');
     } catch (error) {
       if (!(error instanceof Error) || !/eof=true, interim=1, final=0/.test(error.message)) throw error;
       rejectedWithoutFinal = true;
     }
     if (!rejectedWithoutFinal) throw new Error('Interim-only transcription incorrectly passed.');
     console.log('PASS interim-only transcription rejected (mock provider)');
+    mockSuppressFinal = false;
+    mockExtraFinal = true;
+    let rejectedExtraFinal = false;
+    try {
+      await session('transcribe-id');
+    } catch (error) {
+      if (!(error instanceof Error) || !/eof=true, interim=1, final=3, similarity=\d+%/.test(error.message)) throw error;
+      rejectedExtraFinal = true;
+    }
+    if (!rejectedExtraFinal) throw new Error('Matching prefix followed by an extra final incorrectly passed.');
+    console.log('PASS matching prefix with extra final rejected (mock provider)');
     mockInterrupted = true;
     let rejectedAsInterrupted = false;
     try {
