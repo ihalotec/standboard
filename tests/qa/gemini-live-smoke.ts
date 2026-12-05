@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createStandBoardApp, getLiveSessionTracker } from '../../src/server/app';
 import { createGeminiService } from '../../src/server/geminiService';
@@ -8,10 +8,15 @@ import { CHUNK_BYTES, CHUNK_MS, validateSpeechFixture } from './synthetic-speech
 import { scoreSyntheticTranscript } from './synthetic-transcript-match.mjs';
 import { COMPARISON, createCopilotJudge, judgeConfig, NOT_EVALUATED, verifyJudgeInstalled } from './copilot-transcript-judge.mjs';
 
-import { preparePrivateReport, writePrivateReport } from './private-qa-report.mjs';
+import { prepareSyntheticReport } from './public-synthetic-report.mjs';
 
 const live = process.argv.includes('--live');
-const privateReport = live ? preparePrivateReport(process.env) : null;
+const syntheticReport = live ? prepareSyntheticReport(process.env) : null;
+if (syntheticReport) {
+  for (const path of Object.values(syntheticReport.fixturePaths)) {
+    if (!(await lstat(path)).isFile()) throw new Error('Fixed synthetic QA fixture is not a regular file.');
+  }
+}
 const config = live ? judgeConfig(process.env) : null;
 if (live && (!config || !verifyJudgeInstalled(config))) {
   throw new Error('NOT_EVALUATED: Copilot Free attestation, scoped token and pinned SDK are required before live QA.');
@@ -23,8 +28,8 @@ if (live && !process.env.GEMINI_API_KEY?.trim()) {
 type Locale = 'en' | 'id';
 type Scenario = 'interview' | 'transcribe-en' | 'transcribe-id' | 'reconnect';
 const utterances: Record<Locale, Buffer> = {
-  en: live ? await readFile(process.env.GEMINI_QA_PCM ?? '') : Buffer.alloc(CHUNK_BYTES),
-  id: live ? await readFile(process.env.GEMINI_QA_PCM_ID ?? '') : Buffer.alloc(CHUNK_BYTES),
+  en: live ? await readFile(syntheticReport?.fixturePaths.en ?? process.env.GEMINI_QA_PCM ?? '') : Buffer.alloc(CHUNK_BYTES),
+  id: live ? await readFile(syntheticReport?.fixturePaths.id ?? process.env.GEMINI_QA_PCM_ID ?? '') : Buffer.alloc(CHUNK_BYTES),
 };
 if (live) {
   for (const locale of ['en', 'id'] as const) {
@@ -205,14 +210,8 @@ async function session(kind: Scenario) {
       });
     });
   } finally {
-    if (locale && privateReport) {
-      privateReport.locales[locale] = {
-        finalTranscript: finalText.trim() || null,
-        eof: inputEnded,
-        finalEvents,
-        overflow,
-        ...judgment,
-      };
+    if (locale && syntheticReport) {
+      syntheticReport.record(locale, { finalTranscript: finalText.trim() || null, ...judgment });
     }
     ws.close();
     const tracker = getLiveSessionTracker(app);
@@ -275,8 +274,8 @@ try {
   for (const ws of sockets) ws.close();
   getLiveSessionTracker(app)?.closeAll();
   server.stop(true);
-  if (privateReport) {
-    try { await writePrivateReport(privateReport); }
-    catch { console.error('Encrypted QA report could not be written.'); process.exitCode = 1; }
+  if (syntheticReport) {
+    try { await syntheticReport.write(); }
+    catch { console.error('Public synthetic QA report could not be written.'); process.exitCode = 1; }
   }
 }
