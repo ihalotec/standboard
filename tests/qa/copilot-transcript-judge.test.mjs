@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openReport, preparePrivateReport, sealReport, writePrivateReport } from './private-qa-report.mjs';
 import test from 'node:test';
-import { COMPARISON, createCopilotJudge, createRamProfile, judgeConfig, judgePrompt, NOT_EVALUATED, parseVerdict } from './copilot-transcript-judge.mjs';
+import { COMPARISON, createCopilotJudge, createRamProfile, isNoSwapMount, judgeConfig, judgePrompt, NOT_EVALUATED, parseVerdict } from './copilot-transcript-judge.mjs';
 import { judgeSessionOptions } from './copilot-transcript-worker.mjs';
 
 const env = {
@@ -17,7 +17,7 @@ const env = {
 
 test('config is protected main and explicit Free attestation only', () => {
   const config = judgeConfig(env);
-  assert.deepEqual(Object.keys(config).sort(), ['node', 'sdkRoot', 'token']);
+  assert.deepEqual(Object.keys(config).sort(), ['node', 'ramRoot', 'sdkRoot', 'token']);
   assert.equal(judgeConfig({ ...env, COPILOT_FREE_CONFIRMED: 'false' }), null);
   assert.equal(judgeConfig({ ...env, GITHUB_REF: 'refs/heads/feature' }), null);
   assert.equal(judgeConfig({ ...env, GITHUB_EVENT_NAME: 'pull_request' }), null);
@@ -104,14 +104,24 @@ test('private evidence authenticates bilingual mismatch/unavailable without plai
   }
 });
 
-test('Copilot profile uses private Linux tmpfs rather than normal disk temp', { skip: process.platform !== 'linux' }, async () => {
+test('mount inspection rejects swap-enabled tmpfs and missing hardening', () => {
+  const root = '/dev/shm/standboard-copilot-noswap-fixture';
+  const mount = '99 13 0:42 / ' + root + ' rw,nosuid,nodev,noexec - tmpfs tmpfs rw,size=65536k,noswap';
+  assert.equal(isNoSwapMount(mount, root), true);
+  assert.equal(isNoSwapMount(mount.replace(',noswap', ''), root), false);
+  assert.equal(isNoSwapMount(mount.replace(',noexec', ''), root), false);
+  assert.equal(isNoSwapMount(mount, root + '-alt'), false);
+  assert.throws(() => createRamProfile('session', '/dev/shm'), /noswap tmpfs is required/);
+});
+
+test('Copilot profile uses private noswap tmpfs rather than normal disk temp', { skip: !process.env.COPILOT_QA_RAM_ROOT }, async () => {
   const dir = createRamProfile('session');
   try {
-    assert.ok(dir.startsWith('/dev/shm/standboard-copilot-session-'));
+    assert.ok(dir.startsWith(process.env.COPILOT_QA_RAM_ROOT + '/standboard-copilot-session-'));
     assert.equal((await statfs(dir)).type, 0x01021994);
     assert.equal((await stat(dir)).mode & 0o777, 0o700);
     await writeFile(join(dir, 'synthetic-session-fixture'), 'provider-free session fixture');
     assert.equal(await readFile(join(dir, 'synthetic-session-fixture'), 'utf8'), 'provider-free session fixture');
-    assert.throws(() => createRamProfile('../escape'), /tmpfs profile is required/);
+    assert.throws(() => createRamProfile('../escape'), /noswap tmpfs is required/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

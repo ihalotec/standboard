@@ -49,6 +49,9 @@ jobs:
       - name: Create synthetic speech sample
         shell: bash
         run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
+      - name: Prepare a bounded swap-disabled Copilot profile
+        shell: bash
+        run: bash tests/qa/copilot-noswap-tmpfs.sh prepare
       - name: Verify interview, transcription and reconnect against Gemini
         id: smoke
         env:
@@ -71,3 +74,7 @@ jobs:
           path: ${{ runner.temp }}/standboard-synthetic-qa-v1.enc.json
           if-no-files-found: warn
           retention-days: 3
+      - name: Remove private Copilot profile
+        if: ${{ always() && env.COPILOT_QA_RAM_ROOT != '' }}
+        shell: bash
+        run: bash tests/qa/copilot-noswap-tmpfs.sh cleanup

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, statfsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,12 +10,32 @@ const MAX_TEXT = 600;
 const TIMEOUT_MS = 12_000;
 const TMPFS_MAGIC = 0x01021994;
 
-export function createRamProfile(purpose) {
-  const ram = '/dev/shm';
+export function isNoSwapMount(info, root) {
+  return info.split('\n').some(line => {
+    const [left, right] = line.split(' - ');
+    if (!right) return false;
+    const mount = left.split(' ');
+    const superblock = right.split(' ');
+    const options = mount[5]?.split(',') ?? [];
+    return mount[4] === root && superblock[0] === 'tmpfs' &&
+      superblock[2]?.split(',').includes('noswap') &&
+      ['nodev', 'nosuid', 'noexec'].every(option => options.includes(option));
+  });
+}
+
+export function createRamProfile(purpose, root = process.env.COPILOT_QA_RAM_ROOT) {
   if (!['check', 'session'].includes(purpose) || process.platform !== 'linux' ||
-      statfsSync(ram).type !== TMPFS_MAGIC) throw new Error('A Linux tmpfs profile is required.');
-  // mkdtemp(3) creates a 0700 directory. Never fall back to the normal temp directory.
-  return mkdtempSync(join(ram, 'standboard-copilot-' + purpose + '-'));
+      !/^\/dev\/shm\/standboard-copilot-noswap-[A-Za-z0-9]+$/.test(root ?? '') ||
+      statfsSync(root).type !== TMPFS_MAGIC ||
+      !isNoSwapMount(readFileSync('/proc/self/mountinfo', 'utf8'), root)) {
+    throw new Error('A private Linux noswap tmpfs is required.');
+  }
+  const info = statSync(root);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o777) !== 0o700) {
+    throw new Error('Incorrect owner or permissions for the Copilot profile.');
+  }
+  // mkdtemp(3) creates a 0700 directory. Never fall back to another temp directory.
+  return mkdtempSync(join(root, 'standboard-copilot-' + purpose + '-'));
 }
 
 const RESULT_KEYS = ['verdict', 'score', 'reason'];
@@ -67,14 +87,14 @@ export function judgeConfig(env) {
       env.GITHUB_REF !== 'refs/heads/main' || env.COPILOT_FREE_CONFIRMED !== 'true') return null;
   if (!/^github_pat_\S+$/.test(env.COPILOT_GITHUB_TOKEN ?? '') || !isAbsolute(env.COPILOT_QA_NODE ?? '') ||
       !isAbsolute(env.COPILOT_QA_SDK_ROOT ?? '')) return null;
-  return { token: env.COPILOT_GITHUB_TOKEN, node: env.COPILOT_QA_NODE, sdkRoot: env.COPILOT_QA_SDK_ROOT };
+  return { token: env.COPILOT_GITHUB_TOKEN, node: env.COPILOT_QA_NODE, sdkRoot: env.COPILOT_QA_SDK_ROOT, ramRoot: env.COPILOT_QA_RAM_ROOT };
 }
 
 export function verifyJudgeInstalled(config) {
   if (!config || !existsSync(config.node) || !existsSync(config.sdkRoot)) return false;
   let cwd;
   try {
-    cwd = createRamProfile('check');
+    cwd = createRamProfile('check', config.ramRoot);
     if (process.platform !== 'linux' || !process.getuid || !process.getgid) return false;
     const env = isolatedEnvironment(config, cwd, false);
     // Ubuntu Actions runner's sudo is used only to create the isolated network
@@ -98,7 +118,7 @@ async function invokeIsolated(config, payload, signal) {
   if (signal?.aborted) return NOT_EVALUATED;
   let cwd;
   try {
-    cwd = createRamProfile('session');
+    cwd = createRamProfile('session', config.ramRoot);
     const child = spawn(config.node, [entrypoint], {
       cwd, env: isolatedEnvironment(config, cwd, true), stdio: ['pipe', 'pipe', 'ignore'],
       detached: true,
