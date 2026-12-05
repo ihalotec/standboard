@@ -62,12 +62,13 @@ result does not prove conference readiness.
 1. Open **Gemini Live QA** in GitHub Actions and select **Run workflow** from
    `main`. Complete the usual protected-run requirements and check **Upload a
    PUBLIC unencrypted report from fixed synthetic fixtures only**. This is
-   off by default. No report-specific key is needed.
+   off by default. No report-specific key is needed. Use a fresh manual
+   dispatch: **Re-run jobs** does not replay a live attempt.
 2. Open the run summary and download **standboard-public-synthetic-qa**. Open
    `standboard-synthetic-qa.json` in any text editor. Anyone who can download
    artifacts from this public repository can read it for three days. A
-   failed run can include available results; early setup failures produce no
-   artifact.
+   failed run can include available results only after a fresh sanitized report
+   is written successfully. Early failures produce no artifact.
 3. The English (`en`) and Indonesian (`id`) entries contain the fixed
    reference, bounded final transcript, Copilot semantic verdict, advisory
    integer score (0–100), and short reason. Missing/unavailable fields are

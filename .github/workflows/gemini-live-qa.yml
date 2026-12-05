@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   live-smoke:
-    if: github.repository == 'ihalotec/standboard' && github.ref == 'refs/heads/main'
+    if: github.repository == 'ihalotec/standboard' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     environment: gemini-live-qa
@@ -66,12 +66,12 @@ jobs:
           export COPILOT_QA_NODE="$(command -v node)"
           "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts --live
       - name: Upload PUBLIC fixed-fixture synthetic evidence
-        if: ${{ !cancelled() && inputs.include_synthetic_report && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        if: ${{ !cancelled() && inputs.include_synthetic_report && steps.smoke.outputs.public_report_path != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standboard-public-synthetic-qa
-          path: ${{ runner.temp }}/standboard-synthetic-qa.json
-          if-no-files-found: warn
+          path: ${{ steps.smoke.outputs.public_report_path }}
+          if-no-files-found: error
           retention-days: 3
       - name: Remove private Copilot profile
         if: ${{ always() && env.COPILOT_QA_RAM_ROOT != '' }}

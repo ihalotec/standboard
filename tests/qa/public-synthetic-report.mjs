@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import references from './synthetic-utterances.json' with { type: 'json' };
 
@@ -18,8 +19,9 @@ function safeText(value, limit, credentialValues) {
 export function prepareSyntheticReport(env) {
   if (env.QA_PUBLIC_SYNTHETIC_REPORT !== 'true') return null;
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
-      env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REPOSITORY !== REPOSITORY ||
-      env.GITHUB_WORKFLOW_REF !== WORKFLOW_REF || !isAbsolute(env.RUNNER_TEMP ?? '')) {
+      env.GITHUB_RUN_ATTEMPT !== '1' || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REPOSITORY !== REPOSITORY ||
+      env.GITHUB_WORKFLOW_REF !== WORKFLOW_REF || !isAbsolute(env.RUNNER_TEMP ?? '') ||
+      !isAbsolute(env.GITHUB_OUTPUT ?? '') || /[\r\n]/.test(env.RUNNER_TEMP)) {
     throw new Error('Public synthetic QA report requires the protected default-branch workflow.');
   }
   const fixturePaths = Object.freeze({
@@ -51,7 +53,22 @@ export function prepareSyntheticReport(env) {
     },
     async write() {
       const report = { version: 1, source: 'synthetic-gemini-live-qa', locales };
-      await writeFile(join(env.RUNNER_TEMP, REPORT_NAME), JSON.stringify(report, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      const directory = await mkdtemp(join(env.RUNNER_TEMP, 'standboard-public-synthetic-'));
+      const path = join(directory, REPORT_NAME);
+      try {
+        await writeFile(path, JSON.stringify(report, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+        // Only an exclusive sanitized write can authorize upload; the isolated
+        // Copilot worker's environment does not contain this step output file.
+        const output = await open(env.GITHUB_OUTPUT, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
+        try {
+          if (!(await output.stat()).isFile()) throw new Error('Expected a regular step output file.');
+          await output.writeFile('public_report_path=' + path + '\n');
+        } finally { await output.close(); }
+        return path;
+      } catch (error) {
+        await rm(directory, { recursive: true, force: true });
+        throw error;
+      }
     },
   });
 }
