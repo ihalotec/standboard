@@ -5,6 +5,7 @@ import { createStandBoardApp, getLiveSessionTracker } from '../../src/server/app
 import { createGeminiService } from '../../src/server/geminiService';
 import { createMemoryWorkspaceStore } from '../../src/server/store';
 import { CHUNK_BYTES, CHUNK_MS, validateSpeechFixture } from './synthetic-speech.mjs';
+import { createFinalTranscriptMatcher } from './synthetic-transcript-match.mjs';
 
 const live = process.argv.includes('--live');
 if (live && !process.env.GEMINI_API_KEY?.trim()) {
@@ -76,23 +77,21 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
   const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/ws/' + path + '?' + params);
   sockets.add(ws);
   let ready = false, audio = false, turnDone = false;
-  let finalWords = '';
+  const matcher = createFinalTranscriptMatcher();
   let audioChunks = 0, inputEnded = false, interimEvents = 0, finalEvents = 0;
   const closeCountBefore = mockCloseCount;
   try {
     await new Promise<void>((pass, fail) => {
       const alarm = setTimeout(() => {
         const detail = kind === 'transcribe'
-          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents})` +
+          ? ` (ready=${ready}, chunks=${audioChunks}, eof=${inputEnded}, interim=${interimEvents}, final=${finalEvents}, similarity=${matcher.status(inputEnded).percent}%)` +
             (live ? ` (sdkAudio=${protocolCounts.sdk_audio}, sdkEof=${protocolCounts.sdk_eof}, sdkInterim=${protocolCounts.sdk_interim}, sdkFinal=${protocolCounts.sdk_final}, sdkOther=${protocolCounts.sdk_other})` : '')
           : '';
         fail(new Error(kind + ' exceeded the smoke-test deadline' + detail + '.'));
       }, live ? 38_000 : 4_000);
       const done = () => { clearTimeout(alarm); pass(); };
       const finishTranscription = () => {
-        const normalized = finalWords.replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase()
-          .replace(/\bstand\s+up\b/g, 'standup');
-        if (inputEnded && /\bthis is a standup test\b/.test(normalized)) done();
+        if (matcher.status(inputEnded).accepted) done();
       };
       const stop = (message: string) => { clearTimeout(alarm); fail(new Error(kind + ': ' + message)); };
       ws.addEventListener('error', () => stop('loopback WebSocket transport error.'));
@@ -139,7 +138,7 @@ async function session(kind: 'interview' | 'transcribe' | 'reconnect') {
           interimEvents++;
         } else if (ready && kind === 'transcribe' && m.type === 'final' && typeof m.text === 'string') {
           finalEvents++;
-          finalWords = (finalWords + ' ' + m.text).slice(-600);
+          matcher.acceptEvent(m.type, m.text);
           finishTranscription();
         }
         if (kind === 'interview' && audio && turnDone) done();
