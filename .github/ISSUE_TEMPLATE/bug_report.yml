@@ -1,0 +1,20 @@
+name: Bug report
+description: Report a reproducible, non-security problem.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Do not post security findings or private data. Use the Security tab for private reporting when available.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Use synthetic data and include the affected version or revision.
+    validations:
+      required: true
