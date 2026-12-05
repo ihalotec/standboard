@@ -32,7 +32,19 @@ export function judgeSessionOptions(cwd) {
 async function run() {
   const sdk = installedSdk(process.env.COPILOT_QA_SDK_ROOT ?? '');
   if (typeof sdk.CopilotClient !== 'function' || typeof sdk.RuntimeConnection?.forInProcess !== 'function') throw Error('Unsupported SDK');
-  if (process.argv.includes('--check')) return;
+
+  if (process.argv.includes('--check')) {
+    if (process.env.COPILOT_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN) throw Error('Credential-free preflight only');
+    const client = new sdk.CopilotClient({
+      mode: 'empty',
+      runtime: sdk.RuntimeConnection.forInProcess({ baseDirectory: process.cwd() }),
+      github: { useLoggedInUser: false },
+      observability: { logLevel: 'none' },
+    });
+    try { await client.start(); }
+    finally { if ((await client.stop()).length) throw Error('Native runtime did not stop cleanly'); }
+    return;
+  }
   let input = '';
   for await (const chunk of process.stdin) {
     input += String(chunk);

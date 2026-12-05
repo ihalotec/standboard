@@ -11,16 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: '8db0b442e9fa231be31c73d0c4b8d80c72f21d30'
+          ref: '027f00b96ebc54a1e2ecfade6f652952a7531f1c'
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Install pinned SDK and check imports only
+      - name: Install pinned SDK and verify isolated native bootstrap
         run: |
           npm install --prefix "$RUNNER_TEMP/standboard-copilot" --no-save --no-package-lock --ignore-scripts @microsoft/copilot-sdk@2.0.8
-          env -u COPILOT_GITHUB_TOKEN -u GH_TOKEN -u GITHUB_TOKEN COPILOT_QA_SDK_ROOT="$RUNNER_TEMP/standboard-copilot" node tests/qa/copilot-transcript-worker.mjs --check
+          env -u COPILOT_GITHUB_TOKEN -u GH_TOKEN -u GITHUB_TOKEN COPILOT_QA_SDK_ROOT="$RUNNER_TEMP/standboard-copilot" node --input-type=module -e 'import { verifyJudgeInstalled } from "./tests/qa/copilot-transcript-judge.mjs"; if (!verifyJudgeInstalled({ node: process.execPath, sdkRoot: process.env.COPILOT_QA_SDK_ROOT })) throw Error("Isolated native runtime did not start and stop"); console.log("Native runtime started and stopped with no credentials, network or session");'
       - name: Compile and run standard provider-free suites
         run: |
           npx --yes bun@1.4.5 install --frozen-lockfile
