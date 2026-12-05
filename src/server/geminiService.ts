@@ -122,7 +122,19 @@ function getLiveGeminiClient(): GoogleGenAI {
   return new GoogleGenAI(buildLiveGeminiClientOptions(apiKey));
 }
 
-export function createGeminiService(): GeminiService {
+export type TranscriptionProtocolEvent =
+  | 'sdk_audio' | 'sdk_eof' | 'sdk_interim' | 'sdk_final' | 'sdk_other';
+
+export function createGeminiService(options: {
+  createLiveClient?: () => GoogleGenAI;
+  observeTranscription?: (event: TranscriptionProtocolEvent) => void;
+} = {}): GeminiService {
+  const createLiveClient = options.createLiveClient ?? getLiveGeminiClient;
+  const observeTranscription = options.observeTranscription;
+  // QA observation should not affect an application session.
+  const observe = (event: TranscriptionProtocolEvent) => {
+    try { observeTranscription?.(event); } catch { /* observer is optional */ }
+  };
   return {
     async chat({
       message,
@@ -332,7 +344,7 @@ export function createGeminiService(): GeminiService {
       language,
       callbacks,
     }) {
-      const ai = getLiveGeminiClient();
+      const ai = createLiveClient();
       const interviewPrompt = buildInterviewPromptConfig(
         memberName,
         divisionName,
@@ -386,7 +398,7 @@ export function createGeminiService(): GeminiService {
     },
 
     async connectLiveTranscribe({ callbacks }) {
-      const ai = getLiveGeminiClient();
+      const ai = createLiveClient();
       const session = await ai.live.connect({
         model: 'gemini-3.5-transcribe-live',
         config: {
@@ -398,12 +410,18 @@ export function createGeminiService(): GeminiService {
         callbacks: {
           onmessage: (message: LiveServerMessage) => {
             const content = message.serverContent;
-            if (content?.interimInputTranscription?.text) {
-              callbacks.onInterim(content.interimInputTranscription.text);
+            const interim = content?.interimInputTranscription?.text;
+            const final = content?.inputTranscription?.text;
+            if (interim) {
+              observe('sdk_interim');
+              callbacks.onInterim(interim);
             }
-            if (content?.inputTranscription?.text) {
-              callbacks.onFinal(content.inputTranscription.text);
+            if (final) {
+              observe('sdk_final');
+              callbacks.onFinal(final);
             }
+            // The SDK also passes the setup acknowledgement to onmessage.
+            if (!interim && !final && !message.setupComplete) observe('sdk_other');
           },
           onerror: (err: unknown) => {
             callbacks.onError(extractErrorMessage(err, 'Live transcription error.'));
@@ -414,7 +432,15 @@ export function createGeminiService(): GeminiService {
         },
       });
 
-      return session as LiveSessionLike;
+      if (!observeTranscription) return session as LiveSessionLike;
+      return {
+        sendRealtimeInput(input) {
+          session.sendRealtimeInput(input);
+          if (input.audio) observe('sdk_audio');
+          if (input.audioStreamEnd) observe('sdk_eof');
+        },
+        close: () => session.close(),
+      };
     },
   };
 }
