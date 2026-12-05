@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, rmSync, statfsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,6 +8,15 @@ const references = { en: 'This is a standup test.', id: 'Ini adalah tes rapat ha
 const entrypoint = fileURLToPath(new URL('./copilot-transcript-worker.mjs', import.meta.url));
 const MAX_TEXT = 600;
 const TIMEOUT_MS = 12_000;
+const TMPFS_MAGIC = 0x01021994;
+
+export function createRamProfile(purpose) {
+  const ram = '/dev/shm';
+  if (!['check', 'session'].includes(purpose) || process.platform !== 'linux' ||
+      statfsSync(ram).type !== TMPFS_MAGIC) throw new Error('A Linux tmpfs profile is required.');
+  // mkdtemp(3) creates a 0700 directory. Never fall back to the normal temp directory.
+  return mkdtempSync(join(ram, 'standboard-copilot-' + purpose + '-'));
+}
 
 const RESULT_KEYS = ['verdict', 'score', 'reason'];
 export const NOT_EVALUATED = Object.freeze({ verdict: COMPARISON.NOT_EVALUATED, score: null, reason: null });
@@ -47,6 +55,8 @@ function isolatedEnvironment(config, cwd, includeToken) {
   return {
     PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: cwd, TMPDIR: cwd,
     XDG_CONFIG_HOME: cwd, XDG_CACHE_HOME: cwd, XDG_DATA_HOME: cwd,
+    XDG_STATE_HOME: cwd, XDG_RUNTIME_DIR: cwd, USERPROFILE: cwd,
+    TMP: cwd, TEMP: cwd, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     COPILOT_HOME: cwd, COPILOT_QA_SDK_ROOT: config.sdkRoot,
     ...(includeToken ? { COPILOT_GITHUB_TOKEN: config.token } : {}),
   };
@@ -64,7 +74,7 @@ export function verifyJudgeInstalled(config) {
   if (!config || !existsSync(config.node) || !existsSync(config.sdkRoot)) return false;
   let cwd;
   try {
-    cwd = mkdtempSync(join(tmpdir(), 'standboard-copilot-check-'));
+    cwd = createRamProfile('check');
     if (process.platform !== 'linux' || !process.getuid || !process.getgid) return false;
     const env = isolatedEnvironment(config, cwd, false);
     // Ubuntu Actions runner's sudo is used only to create the isolated network
@@ -88,7 +98,7 @@ async function invokeIsolated(config, payload, signal) {
   if (signal?.aborted) return NOT_EVALUATED;
   let cwd;
   try {
-    cwd = mkdtempSync(join(tmpdir(), 'standboard-copilot-'));
+    cwd = createRamProfile('session');
     const child = spawn(config.node, [entrypoint], {
       cwd, env: isolatedEnvironment(config, cwd, true), stdio: ['pipe', 'pipe', 'ignore'],
       detached: true,

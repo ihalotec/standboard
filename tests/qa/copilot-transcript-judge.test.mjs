@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openReport, preparePrivateReport, sealReport, writePrivateReport } from './private-qa-report.mjs';
 import test from 'node:test';
-import { COMPARISON, createCopilotJudge, judgeConfig, judgePrompt, NOT_EVALUATED, parseVerdict } from './copilot-transcript-judge.mjs';
+import { COMPARISON, createCopilotJudge, createRamProfile, judgeConfig, judgePrompt, NOT_EVALUATED, parseVerdict } from './copilot-transcript-judge.mjs';
 import { judgeSessionOptions } from './copilot-transcript-worker.mjs';
 
 const env = {
@@ -102,4 +102,16 @@ test('private evidence authenticates bilingual mismatch/unavailable without plai
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('Copilot profile uses private Linux tmpfs rather than normal disk temp', { skip: process.platform !== 'linux' }, async () => {
+  const dir = createRamProfile('session');
+  try {
+    assert.ok(dir.startsWith('/dev/shm/standboard-copilot-session-'));
+    assert.equal((await statfs(dir)).type, 0x01021994);
+    assert.equal((await stat(dir)).mode & 0o777, 0o700);
+    await writeFile(join(dir, 'synthetic-session-fixture'), 'provider-free session fixture');
+    assert.equal(await readFile(join(dir, 'synthetic-session-fixture'), 'utf8'), 'provider-free session fixture');
+    assert.throws(() => createRamProfile('../escape'), /tmpfs profile is required/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

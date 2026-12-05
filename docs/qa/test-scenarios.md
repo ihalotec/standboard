@@ -96,3 +96,7 @@ Decrypted data has `source` and `locales.en`/`locales.id`; each locale contains
 and `reason`. A locale not reached is null; no usable final or unavailable
 judge data is also represented with null values. Only the synthetic speech
 fixtures are in scope; never use production/user transcripts for this feature.
+The Copilot SDK's temporary profile (which may hold transient session history)
+is used only on a verified Linux `/dev/shm` tmpfs with a private directory and
+no ordinary disk fallback. The process removes its profile after use. This is
+not a guarantee about the runner kernel's swap policy or provider-side retention.
