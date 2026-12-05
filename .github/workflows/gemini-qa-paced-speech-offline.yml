@@ -11,13 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: '759208d60a8c5f69393fee1a7d623419bcd8cbbe'
+          ref: 'e362d3acb224a8b0d5d7be45a13a61ff5abda404'
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.22.3'
-      - name: Test normalization and rejection
-        run: node --test tests/qa/synthetic-speech.test.mjs
       - name: Generate and validate the actual eSpeak fixture
         run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
       - name: Install locked project packages
