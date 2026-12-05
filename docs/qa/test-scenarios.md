@@ -39,11 +39,12 @@ and checks exactly-once provider close.
 
 Live QA also requires a fine-grained PAT in the same protected environment as
 `COPILOT_GITHUB_TOKEN` with only **Copilot Requests**, no repository permissions.
+Verify Copilot Free and a $0 optional paid-usage budget where billing settings offer it.
 The operator must confirm the account is Copilot Free with no paid overage and intentionally
-enable the manual checkbox (off by default); CI cannot verify the account or enforce billing.
+enable the manual checkbox (off by default); the token prefix is not proof of scope, and CI cannot verify the account or enforce billing.
 Do not opt in unless those conditions are independently verified. Missing attestation,
 credentials, unavailable quota, non-enum/empty result or timeout is **NOT_EVALUATED**, a
-non-success, not a transcript mismatch. The isolated GitHub Copilot runtime uses Auto
+non-success, not a transcript mismatch. A credential-free, network-disabled native runtime startup/stop check must pass before Gemini starts. The isolated GitHub Copilot runtime uses Auto
 with no fixed model; it receives only the synthetic reference and final sample in an
 ephemeral folder via stdin. No tools, hooks, skills, MCP, repository context or export.
 At most one application prompt per locale (two across the run); vendor-side behavior,

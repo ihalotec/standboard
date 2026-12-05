@@ -5,7 +5,7 @@ import { judgeSessionOptions } from './copilot-transcript-worker.mjs';
 
 const env = {
   GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
-  COPILOT_FREE_CONFIRMED: 'true', COPILOT_GITHUB_TOKEN: 'synthetic-only',
+  COPILOT_FREE_CONFIRMED: 'true', COPILOT_GITHUB_TOKEN: 'github_pat_synthetic-only',
   COPILOT_QA_NODE: '/runner/node', COPILOT_QA_SDK_ROOT: '/runner/sdk',
   GEMINI_API_KEY: 'never-send-to-child', GITHUB_TOKEN: 'never-send-to-child',
 };
@@ -17,6 +17,7 @@ test('config is protected main and explicit Free attestation only', () => {
   assert.equal(judgeConfig({ ...env, GITHUB_REF: 'refs/heads/feature' }), null);
   assert.equal(judgeConfig({ ...env, GITHUB_EVENT_NAME: 'pull_request' }), null);
   assert.equal(judgeConfig({ ...env, COPILOT_GITHUB_TOKEN: '' }), null);
+  assert.equal(judgeConfig({ ...env, COPILOT_GITHUB_TOKEN: 'ghp_wrong-token-type' }), null);
 });
 
 test('prompt frames untrusted sample; only exact response enum is accepted', () => {

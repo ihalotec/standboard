@@ -30,7 +30,7 @@ jobs:
           COPILOT_FREE_CONFIRMED: ${{ inputs.copilot_free_no_overage_confirmed }}
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
         run: |
-          if [[ "$COPILOT_FREE_CONFIRMED" != true || -z "$COPILOT_GITHUB_TOKEN" ]]; then
+          if [[ "$COPILOT_FREE_CONFIRMED" != true || "$COPILOT_GITHUB_TOKEN" != github_pat_?* ]]; then
             echo 'NOT_EVALUATED: confirm Copilot Free/no paid overage and configure its scoped token.'
             exit 1
           fi

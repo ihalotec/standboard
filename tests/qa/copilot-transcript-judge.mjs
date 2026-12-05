@@ -39,7 +39,7 @@ function isolatedEnvironment(config, cwd, includeToken) {
 export function judgeConfig(env) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       env.GITHUB_REF !== 'refs/heads/main' || env.COPILOT_FREE_CONFIRMED !== 'true') return null;
-  if (!env.COPILOT_GITHUB_TOKEN?.trim() || !isAbsolute(env.COPILOT_QA_NODE ?? '') ||
+  if (!/^github_pat_\S+$/.test(env.COPILOT_GITHUB_TOKEN ?? '') || !isAbsolute(env.COPILOT_QA_NODE ?? '') ||
       !isAbsolute(env.COPILOT_QA_SDK_ROOT ?? '')) return null;
   return { token: env.COPILOT_GITHUB_TOKEN, node: env.COPILOT_QA_NODE, sdkRoot: env.COPILOT_QA_SDK_ROOT };
 }
@@ -49,9 +49,18 @@ export function verifyJudgeInstalled(config) {
   let cwd;
   try {
     cwd = mkdtempSync(join(tmpdir(), 'standboard-copilot-check-'));
-    return spawnSync(config.node, [entrypoint, '--check'], {
-      cwd, env: isolatedEnvironment(config, cwd, false), stdio: 'ignore', timeout: 3000,
-    }).status === 0;
+    if (process.platform !== 'linux' || !process.getuid || !process.getgid) return false;
+    const env = isolatedEnvironment(config, cwd, false);
+    // Ubuntu Actions runner's sudo is used only to create the isolated network
+    // namespace; drop UID/GID, supplementary groups and privilege gain before Node.
+    const result = spawnSync('/usr/bin/sudo', [
+      '--non-interactive', '/usr/bin/unshare', '--net', '--',
+      '/usr/bin/setpriv', '--reuid=' + process.getuid(), '--regid=' + process.getgid(),
+      '--clear-groups', '--no-new-privs', '/usr/bin/env', '-i',
+      ...Object.entries(env).map(([k, v]) => k + '=' + v),
+      '/usr/bin/timeout', '--kill-after=1s', '6s', config.node, entrypoint, '--check',
+    ], { cwd, env, stdio: 'ignore', timeout: 8000 });
+    return result.status === 0;
   } catch {
     return false;
   } finally {
