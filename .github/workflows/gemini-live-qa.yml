@@ -1,6 +1,11 @@
 name: Gemini Live QA
 on:
   workflow_dispatch:
+    inputs:
+      copilot_free_no_overage_confirmed:
+        description: 'I confirmed this token belongs to Copilot Free with no paid overage'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -20,12 +25,23 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
+      - name: Require explicitly verified Free Copilot before Gemini
+        env:
+          COPILOT_FREE_CONFIRMED: ${{ inputs.copilot_free_no_overage_confirmed }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          if [[ "$COPILOT_FREE_CONFIRMED" != true || -z "$COPILOT_GITHUB_TOKEN" ]]; then
+            echo 'NOT_EVALUATED: confirm Copilot Free/no paid overage and configure its scoped token.'
+            exit 1
+          fi
       - name: Install locked dependencies
         shell: bash
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/standboard-bun" --no-save --no-package-lock bun@1.4.5
           "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" install --frozen-lockfile
+      - name: Install pinned Copilot SDK (no provider credentials)
+        run: npm install --prefix "$RUNNER_TEMP/standboard-copilot" --no-save --no-package-lock --ignore-scripts @microsoft/copilot-sdk@2.0.8
       - name: Create synthetic speech sample
         shell: bash
         run: bash tests/qa/create-synthetic-speech.sh "$RUNNER_TEMP"
@@ -34,4 +50,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_QA_PCM: ${{ runner.temp }}/gemini-qa.pcm
           GEMINI_QA_PCM_ID: ${{ runner.temp }}/gemini-qa-id.pcm
-        run: '"$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts --live'
+          COPILOT_FREE_CONFIRMED: ${{ inputs.copilot_free_no_overage_confirmed }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          COPILOT_QA_SDK_ROOT: ${{ runner.temp }}/standboard-copilot
+        run: |
+          export COPILOT_QA_NODE="$(command -v node)"
+          "$RUNNER_TEMP/standboard-bun/node_modules/.bin/bun" tests/qa/gemini-live-smoke.ts --live
